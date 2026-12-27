@@ -286,6 +286,20 @@ class TestSchemaChange < Minitest::Test
     assert_match(/^::error .*UsesDrop/, always.render("github"))
   end
 
+  def test_allowed_removals_pass_when_they_leave_a_variable_unused
+    old = "type Query { drop(n: Int): Int other: Int keep: Int }"
+    new = "type Query { keep: Int }"
+    allow = %w[Query.drop Query.other].map { |name| {change: "FIELD_REMOVED", coordinate: name, reason: "Retired"} }
+    result = compare(old, new, "query Q($n: Int) { drop(n: $n) keep }", policy: {allow: allow})
+    entry = result.broken_operations.fetch(0)
+    assert_equal 2, entry.fetch(:errors).size
+    refute entry.fetch(:unattributed)
+    assert_equal 0, result.exit_status
+
+    result = compare(old, new, "query Q($n: Int) { drop(n: $n) other }", policy: {allow: allow.last(1)})
+    assert_equal :fail, result.broken_operations.fetch(0).dig(:policy, :result)
+  end
+
   def test_documents_that_match_no_file_are_an_error
     schema = "type Query { keep: Int }"
     result = compare(schema, schema, documents: ["missing/*.graphql"])
