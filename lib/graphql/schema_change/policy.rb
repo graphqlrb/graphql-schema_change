@@ -75,8 +75,10 @@ module GraphQL
           diagnostic("unused-allow", :info, "The allowance for #{allow.change} did not match a change.")
         end
 
-        changes.any? { |change| change.policy[:result] == :fail } ||
-          diagnostics.any? { |item| item.severity == :error } || broken_failure?(broken)
+        broken.each { |entry| entry[:policy] = {result: broken_failure?(entry) ? :fail : :allowed} }
+
+        (changes.map(&:policy) + broken.map { |entry| entry[:policy] }).any? { |decision| decision[:result] == :fail } ||
+          diagnostics.any? { |item| item.severity == :error }
       end
 
       private
@@ -139,14 +141,11 @@ module GraphQL
         allow.expires && allow.expires < today
       end
 
-      def broken_failure?(broken)
-        return false if @broken == false
-        return !broken.empty? if @broken == "always"
+      def broken_failure?(entry)
+        return @broken == "always" unless @broken == true
 
-        broken.any? do |entry|
-          causes = entry.fetch(:causes)
-          entry.fetch(:unattributed) || causes.any? { |change| !%i[allowed ignored].include?(change.policy[:result]) }
-        end
+        entry.fetch(:unattributed) ||
+          entry.fetch(:causes).any? { |change| !%i[allowed ignored].include?(change.policy[:result]) }
       end
 
       def read_applied_directives(options)

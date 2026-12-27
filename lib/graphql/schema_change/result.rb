@@ -197,7 +197,17 @@ module GraphQL
           LintCore::Diagnostic.new(rule_id: "change/#{change.type}", severity: severity,
             location: location, message: message, coordinate: change.coordinate, subject: change.subject, data: change.to_h)
         end
-        LintCore::Result.new(diagnostics: entries + diagnostics, tool: TOOL, version: VERSION, config: config, exit_status: exit_status)
+        LintCore::Result.new(diagnostics: entries + broken_operation_diagnostics + diagnostics, tool: TOOL, version: VERSION, config: config, exit_status: exit_status)
+      end
+
+      def broken_operation_diagnostics
+        broken_operations.map do |entry|
+          errors = entry.fetch(:errors).map { |error| error.fetch(:message) }.join(" ")
+          LintCore::Diagnostic.new(rule_id: "change/BROKEN_OPERATION",
+            severity: entry.dig(:policy, :result) == :fail ? :error : :info,
+            location: LintCore::Location.new(**entry.fetch(:location)),
+            message: "#{entry.fetch(:operation)} is no longer valid. #{errors}", data: entry)
+        end
       end
 
       def old_git_source?(location)

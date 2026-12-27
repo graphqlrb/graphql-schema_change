@@ -87,7 +87,12 @@ module GraphQL
           end
         end
         source = LintCore::Documents::FileSource.new(include: include_paths, exclude: exclude_paths)
-        LintCore::Documents::DocumentSet.new(source, fragment_resolution: options.fetch("fragment_resolution", "global"))
+        set = LintCore::Documents::DocumentSet.new(source, fragment_resolution: options.fetch("fragment_resolution", "global"))
+        if include_paths.any? && set.sources.empty? && set.diagnostics.empty?
+          raise LintCore::InputError, "No GraphQL documents match #{include_paths.join(", ")}."
+        end
+
+        set
       end
     end
   end

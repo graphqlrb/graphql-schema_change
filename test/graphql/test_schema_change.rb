@@ -268,6 +268,32 @@ class TestSchemaChange < Minitest::Test
     assert_empty compare(source, source).changes
   end
 
+  def test_every_format_names_a_broken_operation
+    old = "type Query { drop: Int keep: Int }"
+    new = "type Query { keep: Int }"
+    allowance = {change: "FIELD_REMOVED", coordinate: "Query.drop", reason: "The client was retired"}
+    result = compare(old, new, "query UsesDrop { drop }")
+    formats = %w[text compact markdown json github sarif]
+    formats.each { |format| assert_includes result.render(format), "UsesDrop", format }
+    assert_match(/^::error .*operation\.graphql.*UsesDrop/, result.render("github"))
+
+    allowed = compare(old, new, "query UsesDrop { drop }", policy: {allow: [allowance]})
+    assert_equal 0, allowed.exit_status
+    refute_match(/^::error/, allowed.render("github"))
+    always = compare(old, new, "query UsesDrop { drop }",
+      policy: {allow: [allowance], fail_on_broken_operations: "always"})
+    assert_equal 1, always.exit_status
+    assert_match(/^::error .*UsesDrop/, always.render("github"))
+  end
+
+  def test_documents_that_match_no_file_are_an_error
+    schema = "type Query { keep: Int }"
+    result = compare(schema, schema, documents: ["missing/*.graphql"])
+    assert_equal 2, result.exit_status
+    assert_includes result.render("text"), "No GraphQL documents match missing/*.graphql."
+    assert_equal 0, compare(schema, schema, []).exit_status
+  end
+
   private
 
   def change_profile(change)
