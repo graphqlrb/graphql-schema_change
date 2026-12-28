@@ -34,7 +34,8 @@ class TestOperationImpact < Minitest::Test
     ["IMPLEMENTED_INTERFACE_REMOVED T",
       "interface Node { id: ID } type Query { node: Node t: T } type T implements Node { id: ID } type S implements Node { id: ID }",
       "interface Node { id: ID } type Query { node: Node t: T } type T { id: ID } type S implements Node { id: ID }",
-      "query Used { node { id } } query UsedBroken { node { ... on T { id } } } query Other { t { id } }"],
+      "query Used { node { id } } query UsedBroken { node { ... on T { id } } } query UsedBrokenInner { t { ... on Node { id } } } " \
+      "query Other { t { id } }"],
     ["UNION_MEMBER_ADDED U", "union U = A type A { a: Int } type B { b: Int } type Query { u: U a: A }",
       "union U = A | B type A { a: Int } type B { b: Int } type Query { u: U a: A }",
       "query Used { u { ... on A { a } } } query Other { a { a } }"],
@@ -76,11 +77,68 @@ class TestOperationImpact < Minitest::Test
       "query UsedBroken { a @d @d } query Used { a @d } query Other { a }"],
     ["DIRECTIVE_ARGUMENT_ADDED @d(n:)", "directive @d on FIELD type Query { a: Int }", "directive @d(n: Int!) on FIELD type Query { a: Int }",
       "query UsedBroken { a @d } query Other { a }"],
+    ["DIRECTIVE_ARGUMENT_ADDED @d(n:)", "directive @d on FIELD type Query { a: Int }", "directive @d(n: Int) on FIELD type Query { a: Int }",
+      "query Other { a @d }"],
     ["DIRECTIVE_ARGUMENT_REMOVED @d(n:)", "directive @d(n: Int) on FIELD type Query { a: Int }", "directive @d on FIELD type Query { a: Int }",
       "query UsedBroken { a @d(n: 1) } query Other { a }"],
     ["DIRECTIVE_ARGUMENT_DEFAULT_VALUE_CHANGED @d(n:)", "directive @d(n: Int! = 1) on FIELD type Query { a: Int }",
       "directive @d(n: Int!) on FIELD type Query { a: Int }", "query UsedBroken { a @d } query Used { a @d(n: 1) } query Other { a }"],
     ["DEPRECATION_ADDED Query.a", "type Query { a: Int b: Int }", "type Query { a: Int @deprecated b: Int }", "query Used { a } query Other { b }"]
+  ].freeze
+
+  # [old schema, new schema, operations, the changes that break the operation]
+  CAUSES = [
+    ["type Query { u: User } type User { id: ID old: Int }", "type Query { u: [User] } type User { id: ID }",
+      "{ u { old } }", ["FIELD_REMOVED User.old"]],
+    ["schema { query: Q } type Q { t: T } type R { t: T } type T { v: V } type V { a: Int } type W { b: Int }",
+      "schema { query: R } type Q { t: T } type R { t: T } type T { v: W } type V { a: Int } type W { b: Int }",
+      "{\n t {\n  v {\n   a\n  }\n }\n}", ["FIELD_TYPE_CHANGED T.v"]],
+    ["schema { query: Q } type Q { a: Int x: X } type X { r: R } type R { a: Int b: Int }",
+      "schema { query: R } type Q { a: Int x: X } type X { r: R } type R { b: Int }",
+      "{\n a\n x {\n  r {\n   a\n  }\n }\n}", ["ROOT_OPERATION_TYPE_CHANGED"]],
+    ["schema { query: Q } type Q { x: T } type R { y: Int } type T { x: Int z: Int }",
+      "schema { query: R } type Q { x: T } type R { y: Int } type T { z: Int }",
+      "{\n x {\n  x\n }\n}", ["ROOT_OPERATION_TYPE_CHANGED"]],
+
+    ["type Query { u: U p: P } union U = A | B type A { a: Int } type B { b: Int } type P { x: Int } type S { x: Int }",
+      "type Query { u: U p: S } union U = A type A { a: Int } type B { b: Int } type P { x: Int } type S { x: Int }",
+      "{ u { ...X } p { x } }\nfragment X on B { b }", ["UNION_MEMBER_REMOVED U"]],
+    ["type Query { u: U } union U = A | B type A { a: Int } type B { b: Int }",
+      "type Query { u: U } union U = A type A { a: Int } type B { b: Int }",
+      "{\n u {\n  ...X\n }\n}\nfragment X on B { b }", ["UNION_MEMBER_REMOVED U"]],
+    ["interface N { id: ID } type A implements N { id: ID } type B implements N { id: ID } union V = A | B type Query { n: N v: V }",
+      "interface N { id: ID } type A implements N { id: ID } type B { id: ID } union V = A type Query { n: N v: V }",
+      "{ n { ...X } v { __typename } }\nfragment X on B { id }", ["IMPLEMENTED_INTERFACE_REMOVED B"]],
+    ["interface N { id: ID } type A implements N { id: ID } type B implements N { id: ID } union V = A | B type Query { n: N v: V }",
+      "interface N { id: ID } type A implements N { id: ID } type B { id: ID } union V = A type Query { n: N }",
+      "{ n { ...X } v { ... on B { id } } }\nfragment X on B { id }", ["FIELD_REMOVED Query.v", "IMPLEMENTED_INTERFACE_REMOVED B"]],
+    ["interface N { id: ID } type A implements N { id: ID } type B implements N { id: ID } type Query { n: N }",
+      "interface N { id: ID } type A implements N { id: ID } interface B { id: ID } type C implements B { id: ID } type Query { n: N }",
+      "{\n n {\n  ...X\n }\n}\nfragment X on B { id }", ["TYPE_KIND_CHANGED B"]],
+
+    ["directive @d(n: Int m: Int k: Int) on FIELD type Query { a: Int b: Int }", "directive @d(k: Int) on FIELD type Query { a: Int b: String }",
+      "{ a @d(n: 1) b }", ["DIRECTIVE_ARGUMENT_REMOVED @d(n:)"]],
+    ["directive @d(n: Int) on FIELD directive @e(n: Int) on FIELD type Query { a: Int b: Int }",
+      "directive @d on FIELD directive @e on FIELD type Query { a: Int b: Int }",
+      "{\n a @d(n: 1)\n b @e\n}", ["DIRECTIVE_ARGUMENT_REMOVED @d(n:)"]],
+    ["directive @d repeatable on FIELD directive @e repeatable on FIELD type Query { a: Int b: Int }",
+      "directive @e on FIELD type Query { a: Int b: Int }", "{ a @d @d b @e }", ["DIRECTIVE_REMOVED @d"]],
+    ["input I { x: Int y: Int } input J { x: Int y: Int } type Query { a(i: I j: J): Int }",
+      "input I @oneOf { x: Int y: Int } input J @oneOf { x: Int y: Int } type Query { a(i: I j: J): Int }",
+      "{ a(i: {x: null}, j: {x: 1}) }", ["INPUT_OBJECT_ONE_OF_ADDED I"]],
+    ["input I { x: Int y: Int } type Query { a(i: I): Int }", "input I { x: Int } type Query { a(i: I): Int }",
+      "query Q($i: I = {y: 1}) { a(i: $i) }", ["INPUT_FIELD_REMOVED I.y"]]
+  ].freeze
+
+  # [change, old schema, new schema, operation, how the uses match]
+  CONFIDENCES = [
+    ["TYPE_REMOVED T", "interface N { a: Int } type T implements N { a: Int } type S implements N { a: Int } type Query { n: N t: T }",
+      "interface N { a: Int } type S implements N { a: Int } type Query { n: N }",
+      "{ n { ... on T { a } } t { __typename } }", %w[direct direct return_type]],
+    ["TYPE_REMOVED F", "input F { a: Int } type Query { a(f: F): Int }", "type Query { a: Int }",
+      "query Q($f: F) { a(f: $f) b: a(f: {a: 1}) }", %w[type_level direct]],
+    ["DIRECTIVE_ARGUMENT_ADDED @d(n:)", "directive @d on FIELD | OBJECT type Query { a: Int }", "directive @d(n: Int!) on OBJECT type Query { a: Int }",
+      "{ a @d }", []]
   ].freeze
 
   def test_links_each_change_to_the_operations_it_concerns
@@ -95,6 +153,46 @@ class TestOperationImpact < Minitest::Test
       assert_equal broken.sort, change.broken_operations.map { |use| use.fetch(:operation) }.sort, "#{name}: broken by it"
       assert_empty result.broken_operations.select { |entry| entry.fetch(:unattributed) }, "#{name}: unattributed"
     end
+  end
+
+  def test_says_how_a_use_matches_a_change
+    CONFIDENCES.each do |name, old, new, operation, expected|
+      change = check(old, new, operation).changes.find { |item| "#{item.type} #{item.coordinate}" == name }
+      assert_equal expected, change.related_operations.map { |use| use.fetch(:match) }, operation
+    end
+  end
+
+  def test_blames_the_change_that_is_closest_to_the_error
+    CAUSES.each do |old, new, operation, expected|
+      entry = check(old, new, operation).broken_operations.fetch(0)
+      blamed = entry.fetch(:caused_by).map { |cause| cause.values_at(:type, :coordinate).compact.join(" ") }
+      assert_equal expected, blamed.sort, "#{operation}: #{entry.fetch(:errors).map { |error| error.fetch(:message) }}"
+    end
+  end
+
+  def test_links_a_tracked_directive_to_the_uses_of_its_target
+    result = check("directive @tag on OBJECT | FIELD_DEFINITION type Query { t: T a: Int } type T { b: Int c: Int }",
+      "directive @tag on OBJECT | FIELD_DEFINITION type Query { t: T a: Int } type T @tag { b: Int @tag c: Int }",
+      "query B { t { b } } query C { t { c } } query Other { a }", policy: {applied_directives: {track: ["tag"]}})
+    uses = result.changes.to_h { |change| [change.subject.fetch(:target), change.related_operations.map { |use| use.values_at(:operation, :match) }] }
+    assert_equal({"T" => [%w[B return_type], %w[C return_type]], "T.b" => [%w[B direct]]}, uses)
+  end
+
+  def test_does_not_blame_a_change_in_another_file
+    result = check("type Query { t: T u: U } type U { t: T } type T { a: Int c: Int } type V { c: Int }",
+      "type Query { t: V u: U } type U { t: V } type T { a: Int c: Int } type V { c: Int }",
+      "{\n t {\n  c\n }\n u {\n  ...F\n }\n}", fragments: "fragment F on U {\n t {\n  a\n }\n}")
+    refute_includes result.broken_operations.fetch(0).fetch(:caused_by).map { |cause| cause.fetch(:coordinate) }, "Query.t"
+
+    result = check("directive @d(n: Int) on FIELD directive @e(n: Int) on FIELD type Query { a: Int b: Int }",
+      "directive @d on FIELD directive @e on FIELD type Query { a: Int b: Int }",
+      "{ a @d(n: 1) ...F }", fragments: "fragment F on Query { b @e }")
+    assert_equal ["@d(n:)"], result.broken_operations.fetch(0).fetch(:caused_by).map { |cause| cause.fetch(:coordinate) }
+  end
+
+  def test_an_operation_that_was_invalid_is_not_related_to_a_change
+    result = check("type Query { a: Int b: Int }", "type Query { b: Int }", "query Used { a } query Other { a missing }")
+    assert_equal ["Used"], result.changes.fetch(0).related_operations.map { |use| use.fetch(:operation) }
   end
 
   def test_blames_only_the_changes_that_break_an_operation
@@ -127,14 +225,14 @@ class TestOperationImpact < Minitest::Test
 
   private
 
-  def check(old, new, operations)
+  def check(old, new, operations, fragments: "", **config)
     Dir.mktmpdir("graphql-operation-impact") do |directory|
-      files = {"old" => old, "new" => new, "operations" => operations}.to_h do |name, source|
+      files = {"old" => old, "new" => new, "operations" => operations, "fragments" => fragments}.to_h do |name, source|
         path = File.join(directory, "#{name}.graphql")
         File.write(path, source)
         [name, path]
       end
-      GraphQL::SchemaChange.check(old: files["old"], new: files["new"], documents: [files["operations"]], config: {version: 1})
+      GraphQL::SchemaChange.check(old: files["old"], new: files["new"], documents: files.values_at("operations", "fragments"), config: {version: 1, **config})
     end
   end
 end
