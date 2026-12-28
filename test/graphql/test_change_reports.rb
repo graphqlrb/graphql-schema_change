@@ -132,6 +132,12 @@ class TestChangeReports < Minitest::Test
       "error [policy/expired-allow]"
   end
 
+  def test_reports_say_when_an_operation_only_uses_the_type_of_a_change
+    result = compare("enum E { A B } type Query { a(e: E): Int b: E }", "enum E { A } type Query { a(e: E): Int b: E }",
+      "query Literal { a(e: B) } query Return { b } query Variable($e: E) { a(e: $e) }")
+    assert_includes result.render("text"), "    Literal, Return (return type), Variable (type-level)\n"
+  end
+
   def test_text_report_of_an_error_that_no_change_explains
     old = "interface N { a: Int } type A implements N { a: Int v: Int } type B implements N { a: Int v: Int } type Query { n: N }"
     result = compare(old, old.sub("v: Int", "v: String"), "query Q { n { ... on A { v } ... on B { v } } }")

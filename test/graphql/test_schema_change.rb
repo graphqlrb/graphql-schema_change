@@ -172,6 +172,7 @@ class TestSchemaChange < Minitest::Test
     assert_equal 1, removal.('@deprecated(reason: "2026-02-31")', {min_days: 0})
     assert_equal 0, removal.('@deprecated(reason: "2026-07-01")', {min_days: 0})
     assert_equal 1, removal.('@deprecated(reason: "2026-06-01")', false)
+    assert_equal 1, compare("type Query { a: Int @deprecated b: Int }", "type Query { b: Int }").exit_status
     assert_equal 1, compare("type Query { a: Int @deprecated }", "type Query { a: String @deprecated }",
       policy: {allow_removal_of_deprecated: true}).exit_status
   end
@@ -442,6 +443,10 @@ class TestSchemaChange < Minitest::Test
 
   def test_configure_returns_what_the_block_returns
     assert_equal Checker, Checker.configure { |config| config }
+  end
+
+  def test_a_policy_hook_needs_a_block
+    assert_raises(ArgumentError) { Checker.policy_hook }
   end
 
   def test_policy_hooks_run_after_overrides
