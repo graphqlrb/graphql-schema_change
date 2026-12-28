@@ -287,7 +287,7 @@ class TestSchemaChangeCLI < Minitest::Test
       Dir.chdir(directory) do
         File.write("old.graphql", "type Query { old: Int current: Int }")
         File.write("new.graphql", new)
-        yield directory
+        with_environment("GITHUB_ACTIONS" => nil) { yield directory }
       end
     end
   end
