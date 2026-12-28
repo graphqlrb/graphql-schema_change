@@ -6,8 +6,8 @@ module GraphQL
       CAUSES = {
         "fields-on-correct-type" => %w[FIELD_REMOVED TYPE_REMOVED TYPE_KIND_CHANGED IMPLEMENTED_INTERFACE_REMOVED ROOT_OPERATION_TYPE_CHANGED FIELD_TYPE_CHANGED],
         "scalar-leafs" => %w[FIELD_TYPE_CHANGED TYPE_KIND_CHANGED],
-        "known-argument-names" => %w[ARGUMENT_REMOVED INPUT_FIELD_REMOVED DIRECTIVE_ARGUMENT_REMOVED],
-        "provided-required-arguments" => %w[ARGUMENT_ADDED ARGUMENT_DEFAULT_VALUE_CHANGED ARGUMENT_TYPE_CHANGED DIRECTIVE_ARGUMENT_ADDED DIRECTIVE_ARGUMENT_TYPE_CHANGED DIRECTIVE_ARGUMENT_DEFAULT_VALUE_CHANGED],
+        "known-argument-names" => %w[ARGUMENT_REMOVED INPUT_FIELD_REMOVED DIRECTIVE_ARGUMENT_REMOVED ARGUMENT_TYPE_CHANGED INPUT_FIELD_TYPE_CHANGED DIRECTIVE_ARGUMENT_TYPE_CHANGED],
+        "provided-required-arguments" => %w[ARGUMENT_ADDED ARGUMENT_DEFAULT_VALUE_CHANGED ARGUMENT_TYPE_CHANGED DIRECTIVE_ARGUMENT_ADDED DIRECTIVE_ARGUMENT_TYPE_CHANGED DIRECTIVE_ARGUMENT_DEFAULT_VALUE_CHANGED DIRECTIVE_LOCATION_REMOVED],
         "variables-in-allowed-position" => %w[ARGUMENT_TYPE_CHANGED INPUT_FIELD_TYPE_CHANGED DIRECTIVE_ARGUMENT_TYPE_CHANGED],
         "value-literals-of-correct-type" => %w[ARGUMENT_TYPE_CHANGED INPUT_FIELD_ADDED INPUT_FIELD_TYPE_CHANGED INPUT_FIELD_REMOVED INPUT_FIELD_DEFAULT_VALUE_CHANGED ENUM_VALUE_REMOVED INPUT_OBJECT_ONE_OF_ADDED DIRECTIVE_ARGUMENT_TYPE_CHANGED],
         "one-of-input-objects" => %w[INPUT_OBJECT_ONE_OF_ADDED],
@@ -16,9 +16,13 @@ module GraphQL
         "variables-are-input-types" => %w[TYPE_REMOVED TYPE_KIND_CHANGED],
         "possible-fragment-spread" => %w[TYPE_REMOVED TYPE_KIND_CHANGED UNION_MEMBER_REMOVED IMPLEMENTED_INTERFACE_REMOVED ROOT_OPERATION_TYPE_CHANGED FIELD_TYPE_CHANGED],
         "known-directives" => %w[DIRECTIVE_REMOVED DIRECTIVE_LOCATION_REMOVED],
-        "unique-directives-per-location" => %w[DIRECTIVE_REPEATABLE_REMOVED],
+        "unique-directives-per-location" => %w[DIRECTIVE_REPEATABLE_REMOVED DIRECTIVE_REMOVED],
+        "overlapping-fields-can-be-merged" => %w[FIELD_TYPE_CHANGED],
         "known-operation-types" => %w[ROOT_OPERATION_TYPE_REMOVED ROOT_OPERATION_TYPE_CHANGED]
       }.freeze
+      # These changes cause errors for other names than their own.
+      ANY_NAME = %w[FIELD_TYPE_CHANGED ENUM_VALUE_REMOVED INPUT_OBJECT_ONE_OF_ADDED DIRECTIVE_LOCATION_REMOVED].freeze
+      INPUT_TYPE_CHANGES = %w[ARGUMENT_TYPE_CHANGED INPUT_FIELD_TYPE_CHANGED DIRECTIVE_ARGUMENT_TYPE_CHANGED].freeze
 
       attr_reader :statistics, :broken, :diagnostics, :valid_before
 
@@ -120,18 +124,19 @@ module GraphQL
 
         extension = error.data.fetch(:extensions, {})
         name = extension["fieldName"] || extension["argumentName"]
-        relevant_names = extension["arguments"] || (name && [name])
-        if relevant_names && !relevant_names.empty? && change.coordinate && !change.type.start_with?("TYPE_")
-          coordinate_name = change.coordinate[/\((\w+):\)\z/, 1] || change.coordinate.split(".").last&.delete_prefix("@")
-          return unless relevant_names.include?(coordinate_name) ||
-            %w[FIELD_TYPE_CHANGED ENUM_VALUE_REMOVED INPUT_OBJECT_ONE_OF_ADDED].include?(change.type)
+        relevant_names = extension["arguments"]&.split(", ") || [name].compact
+        if relevant_names.any? && change.coordinate && !change.type.start_with?("TYPE_")
+          coordinate_name = change.coordinate[/\((\w+):\)\z/, 1] || change.coordinate.split(".").last
+          return unless relevant_names.include?(coordinate_name) || ANY_NAME.include?(change.type) ||
+            (INPUT_TYPE_CHANGES.include?(change.type) && inside?(error, reference))
         end
 
         if change.type == "INPUT_OBJECT_ONE_OF_ADDED" && extension["inputObjectType"]
           return unless change.coordinate == extension["inputObjectType"].delete("[]!")
         end
-        directive = extension["directiveName"] || (rule == "known-directives" && extension["name"])
-        return if directive && change.coordinate != "@#{directive.delete_prefix('@')}"
+        on_directive = rule == "known-directives" || [extension["typeName"], extension["className"]].include?("Directive")
+        directive = extension["directiveName"] || (on_directive && extension["name"])
+        return if directive && change.coordinate.split("(").first != "@#{directive}"
 
         type = extension["typeName"]
         if change.type == "FIELD_REMOVED" && type && change.coordinate != "#{type}.#{name}"
@@ -142,7 +147,7 @@ module GraphQL
         end
 
         location = error.location
-        return 5 if location && reference.location == location
+        return 5 if location && [location, *error.related.map { |other| other[:location] }].include?(reference.location)
         return 4 if same_path?(error, reference, change)
         return 3 if change.type.start_with?("ROOT_OPERATION_TYPE_")
         return 2 if confidence == "direct" && exact_schema_subject?(change, extension)
@@ -152,10 +157,8 @@ module GraphQL
 
       def exact_schema_subject?(change, extension)
         case change.type
-        when "FIELD_REMOVED"
-          change.coordinate == "#{extension['typeName']}.#{extension['fieldName']}"
-        when "DIRECTIVE_REMOVED", "DIRECTIVE_REPEATABLE_REMOVED"
-          change.coordinate == "@#{extension['directiveName']}"
+        when "IMPLEMENTED_INTERFACE_REMOVED"
+          [change.coordinate, change.old_value].sort == extension.values_at("typeName", "parentName").compact.sort
         when "TYPE_REMOVED", "TYPE_KIND_CHANGED"
           change.coordinate == extension["typeName"]
         when "UNION_MEMBER_REMOVED"
@@ -164,12 +167,27 @@ module GraphQL
       end
 
       def same_path?(error, reference, change)
-        error_path = Array(error.data[:path]).drop(1)
-        reference_path = Array(reference.path).drop(1)
-        return false if error_path.empty? || reference_path.empty? || error.location&.path != reference.location&.path
+        error_path, reference_path = paths(error, reference)
+        return false if error_path.size < 2 || error.location&.path != reference.location&.path
 
         error_path == reference_path.take(error_path.size) ||
-          (change.type == "FIELD_TYPE_CHANGED" && reference_path == error_path.take(reference_path.size))
+          (change.type.match?(/\ADIRECTIVE_|_TYPE_CHANGED\z/) && inside?(error, reference))
+      end
+
+      def inside?(error, reference)
+        error_path, reference_path = paths(error, reference)
+        reference_path.size > 1 && error.location&.path == reference.location&.path && reference_path == error_path.take(reference_path.size)
+      end
+
+      # The path of an error starts at its fragment, and the path of a reference always at the operation.
+      # Both are returned as the name of the fragment, if any, and the fields and arguments in it.
+      def paths(error, reference)
+        definition, *error_path = error.data[:path]
+        error_path = error_path.reject { |name| name.match?(/\A\.\.\.(?: on |\z)/) }
+        reference_path = reference.path.drop(1).grep_v(/\A@/)
+        spread = reference_path.rindex { |name| name.start_with?("...") }
+        fragment = reference_path[spread].delete_prefix("...") if spread
+        [[definition.to_s[/\Afragment (.+)/, 1], *error_path], [fragment, *reference_path.drop(spread ? spread + 1 : 0)]]
       end
 
       def operation_entry(definition)

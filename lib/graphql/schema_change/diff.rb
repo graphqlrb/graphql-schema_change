@@ -211,7 +211,6 @@ module GraphQL
           old_items = old_by_name.fetch(name, [])
           new_items = new_by_name.fetch(name, [])
           if old_items.size != new_items.size
-            new_items = new_items.dup
             old_items = old_items.reject do |item|
               index = new_items.index { |candidate| argument_values(candidate) == argument_values(item) }
               new_items.delete_at(index) if index

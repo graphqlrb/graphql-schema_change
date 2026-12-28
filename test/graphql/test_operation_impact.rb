@@ -127,7 +127,35 @@ class TestOperationImpact < Minitest::Test
       "input I @oneOf { x: Int y: Int } input J @oneOf { x: Int y: Int } type Query { a(i: I j: J): Int }",
       "{ a(i: {x: null}, j: {x: 1}) }", ["INPUT_OBJECT_ONE_OF_ADDED I"]],
     ["input I { x: Int y: Int } type Query { a(i: I): Int }", "input I { x: Int } type Query { a(i: I): Int }",
-      "query Q($i: I = {y: 1}) { a(i: $i) }", ["INPUT_FIELD_REMOVED I.y"]]
+      "query Q($i: I = {y: 1}) { a(i: $i) }", ["INPUT_FIELD_REMOVED I.y"]],
+
+    ["type Query { u: U } type U { v: V w: V } type V { a: Int } type W { b: Int }",
+      "type Query { u: U } type U { v: W w: V } type V { a: Int } type W { b: Int }",
+      "{ u { ...F } }\nfragment F on U {\n v {\n  a\n }\n w { a }\n}", ["FIELD_TYPE_CHANGED U.v"]],
+    ["type Query { u: U v: V } type U { v: V } type V { a: Int } type W { b: Int }",
+      "type Query { u: U v: W } type U { v: W } type V { a: Int } type W { b: Int }",
+      "{\n v { __typename }\n u {\n  ...F\n }\n}\nfragment F on U {\n v {\n  a\n }\n}", ["FIELD_TYPE_CHANGED U.v"]],
+    ["type Query { u: U } type U { v: V } type V { a: Int } type W { b: Int }",
+      "type Query { u: U } type U { v: W } type V { a: Int } type W { b: Int }",
+      "{\n u {\n  ... on U {\n   ... {\n    x: v {\n     a\n    }\n   }\n  }\n }\n}", ["FIELD_TYPE_CHANGED U.v"]],
+    ["interface P { a: Int } type A implements P { a: Int x: Int } type B implements P { a: Int x: Int } type Query { p: P }",
+      "interface P { a: Int } type A implements P { a: Int x: Int } type B implements P { a: Int x: String } type Query { p: P }",
+      "{\n p {\n  ... on A { x }\n  ... on B { x }\n }\n}", ["FIELD_TYPE_CHANGED B.x"]],
+    ["interface N { id: ID } type A implements N { id: ID } type B implements N { id: ID } type Query { n: N }",
+      "interface N { id: ID } type A implements N { id: ID } type B { id: ID } type Query { n: N }",
+      "{\n n {\n  ...X\n }\n}\nfragment X on B { id }", ["IMPLEMENTED_INTERFACE_REMOVED B"]],
+
+    ["input I { x: Int } input J { y: Int } type Query { a(i: I k: Int): Int }", "input I { x: Int } input J { y: Int } type Query { a(i: J k: String): Int }",
+      "query($k: Int) {\n a(\n  i: {\n   x: 1\n  }\n  k: $k)\n}", ["ARGUMENT_TYPE_CHANGED Query.a(i:)", "ARGUMENT_TYPE_CHANGED Query.a(k:)"]],
+    ["input I { x: Int } input J { x: Int y: Int! } type Query { a(i: I): Int }", "input I { x: Int } input J { x: Int y: Int! } type Query { a(i: J): Int }",
+      "{ a(i: {x: 1}) }", ["ARGUMENT_TYPE_CHANGED Query.a(i:)"]],
+    ["type Query { a(i: Int j: Int): Int }", "type Query { a(i: Int! j: String): Int }", "{ a(j: null) }", ["ARGUMENT_TYPE_CHANGED Query.a(i:)"]],
+    ["directive @d repeatable on FIELD type Query { a: Int }", "type Query { a: Int }", "{\n a @d\n  @d\n}", ["DIRECTIVE_REMOVED @d"]],
+    ["directive @d on FIELD | OBJECT type Query { a: Int }", "directive @d(n: Int! m: Int!) on OBJECT type Query { a: Int }", "{ a @d }",
+      ["DIRECTIVE_LOCATION_REMOVED @d"]],
+    ["directive @d(n: Int) on FIELD directive @e(n: Int) on FIELD type Query { a: Int }",
+      "directive @d on FIELD directive @e on FIELD type Query { a: Int }",
+      "{ a @d(\n  n: 1) @e }", ["DIRECTIVE_ARGUMENT_REMOVED @d(n:)"]]
   ].freeze
 
   # [change, old schema, new schema, operation, how the uses match]
@@ -170,6 +198,7 @@ class TestOperationImpact < Minitest::Test
       entry = check(old, new, operation).broken_operations.fetch(0)
       blamed = entry.fetch(:caused_by).map { |cause| cause.values_at(:type, :coordinate).compact.join(" ") }
       assert_equal expected, blamed.sort, "#{operation}: #{entry.fetch(:errors).map { |error| error.fetch(:message) }}"
+      refute entry.fetch(:unattributed), operation
     end
   end
 

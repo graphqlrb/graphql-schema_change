@@ -21,7 +21,7 @@ module GraphQL
         "report_safe" => true
       }.freeze
 
-      Rule = Data.define(:change, :coordinate, :impacts, :classification, :reason, :expires) do
+      Rule = Data.define(:change, :coordinate, :impacts, :classification, :reason, :expires, :target) do
         def matches?(item)
           File.fnmatch?(change, item.type) &&
             (!coordinate || coordinate.match?(item.coordinate || item.subject&.[](:target))) &&
@@ -66,13 +66,13 @@ module GraphQL
         @allows.each do |allow|
           next unless expired?(allow)
 
-          diagnostic("expired-allow", :error, "The allowance for #{allow.change} expired on #{allow.expires}.")
+          diagnostic("expired-allow", :error, "The allowance for #{allow.change} at #{allow.target} expired on #{allow.expires}.")
         end
         changes.each { |change| evaluate_change(change, context, hooks) }
         @allows.each do |allow|
           next if @used_allows[allow] || expired?(allow)
 
-          diagnostic("unused-allow", :info, "The allowance for #{allow.change} did not match a change.")
+          diagnostic("unused-allow", :info, "The allowance for #{allow.change} at #{allow.target} did not match a change.")
         end
 
         broken.each { |entry| entry[:policy] = {result: broken_failure?(entry) ? :fail : :allowed} }
@@ -190,7 +190,7 @@ module GraphQL
         coordinate = LintCore::CoordinatePattern.new(string(options["coordinate"], "#{path}.coordinate")) if options.key?("coordinate")
         impacts = choices(options["impacts"], "#{path}.impacts", IMPACTS) if options.key?("impacts")
         classification = choice(options["classification"], "#{path}.classification", CLASSIFICATIONS.map(&:to_s) + ["ignore"]).to_sym
-        Rule.new(change: change, coordinate: coordinate, impacts: impacts, classification: classification, reason: nil, expires: nil)
+        Rule.new(change: change, coordinate: coordinate, impacts: impacts, classification: classification, reason: nil, expires: nil, target: nil)
       end
 
       def allowance(value)
@@ -200,7 +200,8 @@ module GraphQL
         coordinate = LintCore::CoordinatePattern.new(string(options["coordinate"], "#{path}.coordinate"))
         reason = string(options["reason"], "#{path}.reason")
         expires = date(options["expires"], "#{path}.expires") if options.key?("expires")
-        Rule.new(change: change, coordinate: coordinate, reason: reason, expires: expires, impacts: nil, classification: nil)
+        Rule.new(change: change, coordinate: coordinate, reason: reason, expires: expires, impacts: nil, classification: nil,
+          target: options["coordinate"])
       end
 
       def change_type(value, path, allow_pattern: true)

@@ -95,7 +95,7 @@ class TestChangeReports < Minitest::Test
           Field 'gone' doesn't exist on type 'Query'
       Already invalid: Broken, Fixed
       Newly valid: Fixed
-      info [policy/unused-allow] The allowance for FIELD_REMOVED did not match a change.
+      info [policy/unused-allow] The allowance for FIELD_REMOVED at Query.never did not match a change.
 
       Result: fail
     TEXT
@@ -132,6 +132,16 @@ class TestChangeReports < Minitest::Test
       "error [policy/expired-allow]"
   end
 
+  def test_reports_each_allowance_that_has_no_effect
+    allow = %w[Query.b Query.c].flat_map do |coordinate|
+      [{}, {expires: "2026-01-01"}].map { |expires| {change: "FIELD_REMOVED", coordinate: coordinate, reason: "Retired", **expires} }
+    end
+    result = compare("type Query { a: Int }", "type Query { a: Int }", policy: {allow: allow}, today: "2026-01-02")
+    assert_equal ["The allowance for FIELD_REMOVED at Query.b did not match a change.", "The allowance for FIELD_REMOVED at Query.b expired on 2026-01-01.",
+      "The allowance for FIELD_REMOVED at Query.c did not match a change.", "The allowance for FIELD_REMOVED at Query.c expired on 2026-01-01."],
+      result.diagnostics.map(&:message).sort
+  end
+
   def test_reports_say_when_an_operation_only_uses_the_type_of_a_change
     result = compare("enum E { A B } type Query { a(e: E): Int b: E }", "enum E { A } type Query { a(e: E): Int b: E }",
       "query Literal { a(e: B) } query Return { b } query Variable($e: E) { a(e: $e) }")
@@ -140,8 +150,9 @@ class TestChangeReports < Minitest::Test
 
   def test_text_report_of_an_error_that_no_change_explains
     old = "interface N { a: Int } type A implements N { a: Int v: Int } type B implements N { a: Int v: Int } type Query { n: N }"
-    result = compare(old, old.sub("v: Int", "v: String"), "query Q { n { ... on A { v } ... on B { v } } }")
-    assert_match(/^  Q\n    A responsible change could not be identified for every error\.\n    Field 'v' /, result.render("text"))
+    old = "#{old} type S { x: Int } type U { x: String }".gsub("v: Int", "v: S")
+    result = compare(old, old.sub("v: S", "v: U"), "query Q { n { ... on A { v {\nx } } ... on B { v {\nx } } } }")
+    assert_match(/^  Q\n    A responsible change could not be identified for every error\.\n    Field 'x' /, result.render("text"))
   end
 
   def test_text_report_without_changes_or_operations
@@ -199,7 +210,7 @@ class TestChangeReports < Minitest::Test
       | ENUM\_VALUE\_ADDED | Kind.B |  | Clients handling every possible response value may need to handle the new enum value. (impact: response) | No known operation references this change. Other clients were not evaluated. |
       | FIELD\_REMOVED | Query.agreed | Int → ∅ | The client agreed. (impact: request) | No known operation references this change. Other clients were not evaluated. |
       - **Gone** Field 'gone' doesn't exist on type 'Query'
-      - **policy/unused-allow** The allowance for FIELD\_REMOVED did not match a change.
+      - **policy/unused-allow** The allowance for FIELD\_REMOVED at Query.never did not match a change.
 
       <details><summary>Safe changes</summary>
 
@@ -226,7 +237,7 @@ class TestChangeReports < Minitest::Test
 
   def test_compact_report
     assert_equal <<~TEXT, compare(OLD, NEW, OPERATIONS, policy: POLICY).render("compact")
-      info [policy/unused-allow] The allowance for FIELD_REMOVED did not match a change.
+      info [policy/unused-allow] The allowance for FIELD_REMOVED at Query.never did not match a change.
       new.graphql:1:15: warning [change/ENUM_VALUE_ADDED] Kind.B Clients handling every possible response value may need to handle the new enum value. No known operation references this change. (Kind.B)
       new.graphql:3:3: info [change/FIELD_ADDED] Query.added Adding a field preserves existing selections. (Query.added)
       new.graphql:5:3: info [change/DEPRECATION_ADDED] Query.legacy This element is deprecated. Migrate its existing uses before it is removed. (Query.legacy)
