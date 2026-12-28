@@ -6,6 +6,7 @@ module GraphQL
     class Result
       TOOL = "graphql-schema_change"
       MARKDOWN_LIMIT = 60_000
+      LISTED_OPERATIONS = 5
       HEADINGS = {breaking: "Breaking changes", dangerous: "Dangerous changes", safe: "Safe changes"}.freeze
 
       attr_reader :changes, :broken_operations, :documents, :diagnostics, :exit_status,
@@ -186,7 +187,8 @@ module GraphQL
       def diagnostic_result
         entries = visible_changes.map do |change|
           severity = {fail: :error, warn: :warning}.fetch(change.policy[:result], :info)
-          message = [subject(change), change.reason, change.policy[:reason]].compact.join(" ")
+          transition = "(#{locally_bounded(values(change).strip, 200)})" if change.old_value && change.new_value
+          message = [subject(change), transition, change.reason, change.policy[:reason], usage(change)].compact.join(" ")
           location = change.new_location || change.old_location
           if location && !change.new_location && old_git_source?(location)
             target = change.coordinate || change.subject&.[](:target)
@@ -198,6 +200,16 @@ module GraphQL
             location: location, message: message, coordinate: change.coordinate, subject: change.subject, data: change.to_h)
         end
         LintCore::Result.new(diagnostics: entries + broken_operation_diagnostics + diagnostics, tool: TOOL, version: VERSION, config: config, exit_status: exit_status)
+      end
+
+      def usage(change)
+        return if change.classification == :safe || !@documents_given
+
+        names = operation_names(change)
+        return "No known operation references this change." if names.empty?
+
+        rest = names.size - LISTED_OPERATIONS
+        "Known operations: #{names.first(LISTED_OPERATIONS).join(', ')}#{" and #{rest} more" if rest.positive?}."
       end
 
       def broken_operation_diagnostics

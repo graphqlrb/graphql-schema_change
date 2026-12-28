@@ -286,6 +286,20 @@ class TestSchemaChange < Minitest::Test
     assert_match(/^::error .*UsesDrop/, always.render("github"))
   end
 
+  def test_every_format_shows_the_values_and_the_operations_of_a_change
+    old = "type Query { used: Int! unused: Int! }"
+    new = "type Query { used: Int unused: Int }"
+    operations = (1..7).map { |number| "query Q#{number} { used }" }.join("\n")
+    result = compare(old, new, operations)
+    %w[compact github sarif].each do |format|
+      output = result.render(format)
+      assert_includes output, "Query.used (Int! → Int)", format
+      assert_includes output, "Known operations: Q1, Q2, Q3, Q4, Q5 and 2 more.", format
+      assert_match(/Query\.unused .*No known operation references this change\./, output, format)
+      refute_match(/nown operation/, compare(old, new).render(format), format)
+    end
+  end
+
   def test_allowed_removals_pass_when_they_leave_a_variable_unused
     old = "type Query { drop(n: Int): Int other: Int keep: Int }"
     new = "type Query { keep: Int }"
