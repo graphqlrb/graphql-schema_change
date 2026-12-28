@@ -34,6 +34,10 @@ default policy fails on breaking changes or newly invalid operations. Use
 `policy.allow` with a reason to approve individual changes, and
 `--format github` to surface findings as GitHub Actions annotations.
 
+The files of `--documents` can also be JavaScript, TypeScript, Vue, or Svelte, as
+in `src/**/*.{ts,tsx}`. The tool reads the operations in templates that are marked
+with `gql`, `graphql`, or `/* GraphQL */`.
+
 In CI, fetch the base revision before running a check with a `git:` source.
 
 The tool reports what the supplied operations use. Variable inputs are matched
