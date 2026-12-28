@@ -3,6 +3,7 @@
 require_relative "../test_helper"
 require "tmpdir"
 require "json"
+require "timeout"
 
 class TestSchemaChange < Minitest::Test
   Checker = GraphQL::SchemaChange
@@ -123,6 +124,9 @@ class TestSchemaChange < Minitest::Test
     policy = {closed_world: {enabled: true, statement: "All queries are persisted."}}
     result = compare(old, new, "query Q { b }", policy: policy)
     assert_equal :dangerous, result.changes.fetch(0).classification
+    assert_equal "Operations selecting this field can become invalid. No reference was found in the declared closed set of operations.",
+      result.changes.fetch(0).reason
+    assert_empty result.diagnostics
     assert_equal "All queries are persisted.", JSON.parse(result.to_json).fetch("closed_world")
     result = compare(old, new, policy: policy)
     assert result.changes.fetch(0).breaking?
@@ -141,7 +145,7 @@ class TestSchemaChange < Minitest::Test
       today: "2026-06-01", policy: {allow: [allowance], fail_on_broken_operations: "always"}).exit_status
     result = compare(old, new, today: "2026-06-02", policy: {allow: [allowance]})
     assert_equal 1, result.exit_status
-    assert_includes result.diagnostics.map(&:rule_id), "policy/expired-allow"
+    assert_equal ["policy/expired-allow"], result.diagnostics.map(&:rule_id)
 
     config[:policy][:overrides] = [{change: "FIELD_*", classification: "ignore"}]
     result = compare(old, new, **config)
@@ -167,6 +171,21 @@ class TestSchemaChange < Minitest::Test
     assert_equal 1, removal.('@deprecated(reason: "Unused")', {min_days: 0})
     assert_equal 1, removal.('@deprecated(reason: "2026-02-31")', {min_days: 0})
     assert_equal 0, removal.('@deprecated(reason: "2026-07-01")', {min_days: 0})
+    assert_equal 1, removal.('@deprecated(reason: "2026-06-01")', false)
+    assert_equal 1, compare("type Query { a: Int @deprecated }", "type Query { a: String @deprecated }",
+      policy: {allow_removal_of_deprecated: true}).exit_status
+  end
+
+  def test_an_override_can_be_limited_to_a_coordinate
+    result = compare("type Query { a: Int b: Int c: Int }", "type Query { c: Int }",
+      policy: {overrides: [{change: "FIELD_REMOVED", coordinate: "Query.a", classification: "safe"}]})
+    assert_equal %i[safe breaking], result.changes.map(&:classification)
+  end
+
+  def test_broken_operations_can_be_left_out_of_the_result
+    result = compare("type Query { a: Int b: Int }", "type Query { b: Int }", "query A { a }",
+      policy: {fail_on: [], fail_on_broken_operations: false})
+    assert_equal [0, :allowed], [result.exit_status, result.broken_operations.fetch(0).dig(:policy, :result)]
   end
 
   def test_the_last_matching_override_decides_and_can_be_limited_to_impacts
@@ -186,6 +205,7 @@ class TestSchemaChange < Minitest::Test
     result = compare("type Query { a: Int b: Int }", "type Query { b: Int }", policy: {allow: allow})
     assert_equal 0, result.exit_status
     assert_equal [["policy/unused-allow", :info]], result.diagnostics.map { |item| [item.rule_id, item.severity] }
+    assert_empty compare("type Query { a: Int b: Int }", "type Query { b: Int }", policy: {allow: allow.last(1)}).diagnostics
   end
 
   def test_rejects_policies_that_would_allow_more_than_they_say
@@ -205,6 +225,117 @@ class TestSchemaChange < Minitest::Test
     ].each do |policy|
       assert_equal 2, compare("type Query { a: Int b: Int }", "type Query { b: Int }", policy: policy).exit_status, policy
     end
+  end
+
+  def test_says_which_setting_is_invalid
+    allowance = {change: "FIELD_REMOVED", coordinate: "Query.a", reason: "Retired"}
+    {
+      {policy: []} => "policy must be a mapping.",
+      {policy: {fail_on: "breaking"}} => "policy.fail_on must be an array.",
+      {policy: {allow: [1]}} => "policy.allow must be a mapping.",
+      {policy: {allow: [allowance.merge(change: 1)]}} => "policy.allow.change must be a non-empty string.",
+      {policy: {allow: [allowance.merge(change: "FIELD_*")]}} => "policy.allow.change doesn't match a known change type.",
+      {policy: {allow: [allowance.merge(note: "x")]}} => "Unknown setting policy.allow.note.",
+      {policy: {overrides: [{classification: "safe"}]}} => "policy.overrides.change must be a non-empty string.",
+      {policy: {overrides: [{change: "FIELD_*", classification: "none"}]}} =>
+        'policy.overrides.classification must be one of "breaking", "dangerous", "safe", "ignore".',
+      {policy: {applied_directives: {track: [1]}}} => "policy.applied_directives.track must contain directive names.",
+      {policy: {applied_directives: {track: ["@tag"]}}} => "policy.applied_directives.track must contain directive names.",
+      {policy: {closed_world: true}} => "policy.closed_world must be a mapping.",
+      {documents: {include: [], only: []}} => "Unknown setting documents.only.",
+      {documents: {include: "a.graphql"}} => "documents.include must be an array of non-empty paths.",
+      {documents: {exclude: [1]}} => "documents.exclude must be an array of non-empty paths.",
+      {documents: {include: [""]}} => "documents.include must be an array of non-empty paths.",
+      {old: {sources: ["a.graphql"], path: "b"}} => "Unknown setting old.path.",
+      {old: {prelude: []}} => "A schema source is required.",
+      {old: {skip_checks: []}} => "A schema source is required.",
+      {old: {emit_generated_sdl: "a.graphql"}} => "A schema source is required."
+    }.each do |config, message|
+      with_files("query.graphql" => "type Query { a: Int }") do
+        result = Checker.check(config: {version: 1, old: "query.graphql", new: "query.graphql", **config})
+        assert_equal [2, [message]], [result.exit_status, result.diagnostics.map(&:message).uniq], config
+        assert result.diagnostics.all?(&:fatal?), config
+      end
+    end
+  end
+
+  def test_reports_the_errors_of_both_schemas
+    result = compare("type Query { a: Missing }", "type Query { a: Lost }")
+    assert_equal ["Unknown type `Missing`.", "Unknown type `Lost`."], result.diagnostics.map(&:message)
+  end
+
+  def test_an_exception_is_an_internal_error
+    Checker.policy_hook { |change, _| raise "cannot decide" if change.coordinate == "Query.undecided" }
+    result = compare("type Query { undecided: Int b: Int }", "type Query { b: Int }")
+    assert_equal [3, ["core/internal-error"], "cannot decide"], [result.exit_status, result.diagnostics.map(&:rule_id), result.internal_error.message]
+    assert result.diagnostics.fetch(0).fatal?
+    assert_match(/\AInternal error: cannot decide\. .*graphql-schema_change #{Checker::VERSION}/, result.diagnostics.fetch(0).message)
+  end
+
+  def test_reads_the_settings_of_a_schema
+    with_files(
+      "old.graphql" => "type Query { a: Tag b: Int }", "new.graphql" => "type Query { a: Tag }",
+      "old_prelude.graphql" => "scalar Tag scalar Old directive @old on FIELD", "new_prelude.graphql" => 'scalar Tag "Added." scalar New',
+      "union.graphql" => "type Query { a: Tag } scalar Tag union Empty"
+    ) do
+      result = Checker.check(config: {version: 1, old: {sources: ["old.graphql"], prelude: ["old_prelude.graphql"]},
+                                      new: {sources: ["new.graphql"], prelude: ["new_prelude.graphql"]}})
+      assert_equal ["Query.b"], result.changes.map(&:coordinate), result.diagnostics.map(&:message)
+
+      check = ->(skip_checks) { Checker.check(config: {version: 1, old: "union.graphql", new: {sources: "union.graphql", skip_checks: skip_checks}}) }
+      assert_equal 2, check.call([]).exit_status
+      skipped = Checker.check(config: {version: 1, old: {sources: "union.graphql", skip_checks: ["TS-07"]}, new: {sources: "union.graphql", skip_checks: ["TS-07"]}})
+      assert_equal ["Schema check TS-07 was skipped."], skipped.diagnostics.map(&:message).uniq
+    end
+  end
+
+  def test_reads_revisions_of_the_configured_repository
+    with_files("schema.graphql" => "type Query { a: Int }") do |directory|
+      [%w[init -q], %w[add .], %w[-c user.name=Test -c user.email=test@example.com commit -qm Schema]].each do |arguments|
+        assert system("git", *arguments)
+      end
+      result = Dir.chdir(Dir.tmpdir) do
+        Checker.check(old: "git:HEAD:schema.graphql", new: File.join(directory, "schema.graphql"), config: {version: 1, git: {repository: directory}})
+      end
+      assert_equal 0, result.exit_status, result.diagnostics.map(&:message)
+    end
+  end
+
+  def test_loads_extensions_before_it_decides
+    with_files("schema.graphql" => "type Query { a: Int }", "extension.rb" => "puts 'The extension runs.'") do
+      assert_output("The extension runs.\n") do
+        Checker.check(old: "schema.graphql", new: "schema.graphql", config: {version: 1, require: ["./extension.rb"]})
+      end
+    end
+  end
+
+  def test_documents_can_be_included_and_excluded
+    with_files("schema.graphql" => "type Query { a: Int }", "a.gql" => "query A { a }", "b.gql" => "query B { a }") do
+      check = ->(documents) { Checker.check(old: "schema.graphql", new: "schema.graphql", config: {version: 1, documents: documents}) }
+      assert_equal 2, check.call({include: ["*.gql"]}).documents.fetch(:count)
+      assert_equal 1, check.call({include: ["*.gql"], exclude: ["b.*"]}).documents.fetch(:count)
+    end
+  end
+
+  def test_unresolved_fragments_make_an_operation_invalid_with_both_schemas
+    result = compare("type Query { a: Int b: Int }", "type Query { b: Int }", "query A { b ...Missing } query B { b } fragment Unused on Query { a }")
+    assert_equal [2, 1, ["A"], []], [
+      *result.documents.values_at(:count, :invalid_before),
+      *result.documents.values_at(:invalid_before_operations, :newly_valid).map { |entries| entries.map { |entry| entry.fetch(:operation) } }
+    ]
+    assert_empty result.broken_operations
+  end
+
+  def test_an_operation_that_takes_too_long_to_validate_is_unverified
+    schema = "type Query { a: Int b: Int }"
+    policy = {closed_world: {enabled: true, statement: "All queries are persisted."}}
+    result = compare(schema, "type Query { a: Int } type Slow { a: Int }", "query A { a }", policy: policy)
+    assert_equal [["A"], 0, 0], [result.documents.fetch(:unverified).map { |entry| entry.fetch(:operation) },
+      *result.documents.values_at(:still_valid, :invalid_before)]
+    assert_equal ["core/validation-timeout", "policy/incomplete-closed-world"], result.diagnostics.map(&:rule_id).sort
+    assert_equal :breaking, result.changes.find { |change| change.type == "FIELD_REMOVED" }.classification
+    assert_empty result.broken_operations
+    assert_includes result.render("text"), "Unverified: A\n"
   end
 
   def test_counts_operations_that_were_invalid_before
@@ -244,6 +375,73 @@ class TestSchemaChange < Minitest::Test
     result = compare(old, new, {"usable.graphql" => "query B { b }", "unusable.graphql" => "{"}, policy: policy)
     assert result.changes.fetch(0).breaking?
     assert_includes result.diagnostics.map(&:rule_id), "policy/incomplete-closed-world"
+  end
+
+  def test_locates_a_change_of_a_root_type
+    explicit = "schema { query: Q mutation: M }\ntype Q { a: Int }\ntype M { a: Int }\ntype N { a: Int }"
+    implicit = "type Query { a: Int }\ntype Mutation { a: Int }"
+    {
+      [explicit, explicit.sub("mutation: M", "mutation: N")] => [["old.graphql", 1], ["new.graphql", 1]],
+      [explicit, explicit.sub("mutation: M", "")] => [["old.graphql", 1], nil],
+      [explicit.sub("mutation: M", ""), explicit] => [nil, ["new.graphql", 1]],
+      [implicit, "type Query { a: Int }"] => [["old.graphql", 2], nil],
+      ["type Query { a: Int }", implicit] => [nil, ["new.graphql", 2]]
+    }.each do |(old, new), locations|
+      change = compare(old, new).changes.find { |item| item.type.start_with?("ROOT_OPERATION_TYPE_") }
+      assert_equal locations, [change.old_location, change.new_location].map { |item| item && [File.basename(item.path), item.line] }, [old, new]
+    end
+  end
+
+  def test_the_position_of_a_type_comes_from_the_schema_that_has_the_element
+    schema = "directive @tag on ENUM directive @other on ENUM enum E%s { %s } type Query { %s }"
+    output, both = "e: E", "e: E f(e: E): Int"
+    {
+      [["", "A", output], [" @tag", "A", both]] => ["APPLIED_DIRECTIVE_ADDED", :both],
+      [[" @tag", "A", output], ["", "A", both]] => ["APPLIED_DIRECTIVE_REMOVED", :output],
+      [["", "A B", output], ["", "A", both]] => ["ENUM_VALUE_REMOVED", :output],
+      [["", "A", output], ["", "A B", both]] => ["ENUM_VALUE_ADDED", :both]
+    }.each do |(old, new), expected|
+      changes = compare(schema % old, schema % new, policy: {applied_directives: {track: ["tag"]}}).changes
+      change = changes.find { |item| item.type == expected.first }
+      assert_equal expected, [change&.type, change&.position], [old, new]
+    end
+    removed = compare(schema % ["", "A", output], "type Query { a: Int }").changes.find { |item| item.type == "TYPE_REMOVED" }
+    assert_equal :output, removed.position
+  end
+
+  def test_a_removed_enum_value_is_classified_by_its_old_position
+    result = compare("enum E { A B } type Query { a(e: E): Int }", "enum E { A } type Query { a: E }")
+    assert_equal [:breaking, [:request]], result.changes.find { |change| change.type == "ENUM_VALUE_REMOVED" }.then { |change| [change.classification, change.impacts] }
+  end
+
+  def test_a_directive_argument_is_classified_by_the_locations_it_had
+    result = compare("directive @d(n: Int) on FIELD | OBJECT type Query { a: Int }", "directive @d on OBJECT type Query { a: Int }")
+    assert_equal({"DIRECTIVE_LOCATION_REMOVED" => :breaking, "DIRECTIVE_ARGUMENT_REMOVED" => :breaking},
+      result.changes.to_h { |change| [change.type, change.classification] })
+  end
+
+  def test_tracks_only_the_changed_uses_of_custom_directives
+    schema = 'directive @tag(name: String) repeatable on FIELD_DEFINITION type Query { a: Int %s }'
+    track = {policy: {applied_directives: {track: %w[tag deprecated]}}}
+    types = ->(old, new) { compare(schema % old, schema % new, **track).changes.map { |change| [change.type, change.old_value, change.new_value] } }
+    assert_equal [["APPLIED_DIRECTIVE_ARGUMENT_CHANGED", {"name" => '"b"'}, {"name" => '"c"'}]],
+      types.call('@tag(name: "a") @tag(name: "b")', '@tag(name: "a") @tag(name: "c")')
+    assert_equal [["APPLIED_DIRECTIVE_REMOVED", {"name" => '"b"'}, nil]], types.call('@tag(name: "a") @tag(name: "b")', '@tag(name: "a")')
+    assert_equal ["DEPRECATION_REASON_CHANGED"], types.call('@deprecated(reason: "a")', '@deprecated(reason: "b")').map(&:first)
+    assert_empty types.call('@tag(name: "a")', '@tag(name: "a")')
+  end
+
+  def test_a_change_can_be_reclassified
+    change = compare("type Query { a: Int! b: Int }", "type Query { a: Int b: Int }").changes.fetch(0)
+    assert_same change, change.reclassify(:dangerous, reason: "Clients expect null.")
+    assert_equal [:dangerous, "Clients expect null.", [:response]], [change.classification, change.reason, change.impacts]
+    assert_empty change.reclassify(:safe, reason: "Unused").impacts
+    assert_raises(ArgumentError) { change.reclassify(:harmless, reason: "Unused") }
+    assert_equal [:safe, "Unused"], [change.classification, change.reason]
+  end
+
+  def test_configure_returns_what_the_block_returns
+    assert_equal Checker, Checker.configure { |config| config }
   end
 
   def test_policy_hooks_run_after_overrides
@@ -382,6 +580,26 @@ class TestSchemaChange < Minitest::Test
   end
 
   private
+
+  # graphql-ruby stops a validation with Timeout. Stop each validation against a schema that has the type Slow.
+  module Expire
+    def timeout(*, &block)
+      query = block.binding.local_variable_get(:query) if block.binding.local_variable_defined?(:query)
+      raise Timeout::Error if query.is_a?(GraphQL::Query) && query.schema.get_type("Slow")
+
+      super
+    end
+  end
+  Timeout.singleton_class.prepend(Expire)
+
+  def with_files(files)
+    Dir.mktmpdir("graphql-schema-change") do |directory|
+      Dir.chdir(directory) do
+        files.each { |name, text| File.write(name, text) }
+        yield directory
+      end
+    end
+  end
 
   def change_profile(change)
     [change.position, change.classification, change.impacts]
