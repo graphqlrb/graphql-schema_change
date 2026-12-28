@@ -129,6 +129,23 @@ class TestOperationImpact < Minitest::Test
     ["input I { x: Int y: Int } type Query { a(i: I): Int }", "input I { x: Int } type Query { a(i: I): Int }",
       "query Q($i: I = {y: 1}) { a(i: $i) }", ["INPUT_FIELD_REMOVED I.y"]],
 
+    ["type Query { n: N } union N = A | B | C type A { a: Int } type B { b: Int } type C { c: Int }",
+      "type Query { n: N! } union N = B type A { a: Int } type B { b: Int } type C { c: Int }",
+      "{ n { ...F ... on C { c } } }\nfragment F on A { a }", ["UNION_MEMBER_REMOVED N", "UNION_MEMBER_REMOVED N"]],
+    ["type Query { n: N } union N = A | B | C type A { a: Int } type B { b: Int } type C { c: Int }",
+      "type Query { n: N! } union N = B type A { a: Int } type B { b: Int } type C { c: Int }",
+      "{ n { ...F } }\nfragment F on A { a }", ["UNION_MEMBER_REMOVED N"]],
+    ["type Query { n: N m: M } union N = A | B union M = B type A { a: Int } type B { b: Int }",
+      "type Query { n: M m: M } union N = A | B union M = B type A { a: Int } type B { b: Int }",
+      "{ n {\n ... on A { a }\n} }", ["FIELD_TYPE_CHANGED Query.n"]],
+    ["schema { query: Q } type Q implements I { a: Int } interface I { a: Int }",
+      "schema { query: R } type R { a: Int } type Q { a: Int } type I { a: Int }",
+      "{ ...F }\nfragment F on I { a }", ["ROOT_OPERATION_TYPE_CHANGED", "TYPE_KIND_CHANGED I"]],
+    ["interface P { a: Int } type A implements P { a: Int x: Int } type B implements P { a: Int x: Int } type Query { p: P }",
+      "interface P { a: Int } type A implements P { a: Int x: Int } type B implements P { a: Int x: Int! } type Query { p: P }",
+      "{ p { ... on A { x } ... on B { x } } }", ["FIELD_TYPE_CHANGED B.x"]],
+    ["type Query { a(i: Int): Int }", "type Query { a(i: String @deprecated): Int }", "{ a(i: 1) }", ["ARGUMENT_TYPE_CHANGED Query.a(i:)"]],
+
     ["type Query { u: U } type U { v: V w: V } type V { a: Int } type W { b: Int }",
       "type Query { u: U } type U { v: W w: V } type V { a: Int } type W { b: Int }",
       "{ u { ...F } }\nfragment F on U {\n v {\n  a\n }\n w { a }\n}", ["FIELD_TYPE_CHANGED U.v"]],
@@ -220,6 +237,26 @@ class TestOperationImpact < Minitest::Test
       "directive @d on FIELD directive @e on FIELD type Query { a: Int b: Int }",
       "{ a @d(n: 1) ...F }", fragments: "fragment F on Query { b @e }")
     assert_equal ["@d(n:)"], result.broken_operations.fetch(0).fetch(:caused_by).map { |cause| cause.fetch(:coordinate) }
+  end
+
+  def test_does_not_blame_a_change_on_the_same_line_of_another_file
+    result = check("interface N { a: Int } interface I { x: Int } interface M { a: Int }
+      type A implements N & I { a: Int x: Int } type B implements M { a: Int } type C implements M { a: Int } type Query { n: N m: M }",
+      "interface N { a: Int } interface I { x: Int } interface M { a: Int }
+      type A implements N { a: Int x: Int } type B { a: Int } type C implements M { a: Int } type Query { n: N m: M }",
+      "{ n { ... on I { x } } ...F }", fragments: "fragment F on Query { m { a } }")
+    entry = result.broken_operations.fetch(0)
+    assert_empty entry.fetch(:caused_by)
+    assert entry.fetch(:unattributed)
+  end
+
+  def test_an_allowed_change_of_nullability_allows_the_conflict_it_causes
+    old, new = %w[Int Int!].map do |type|
+      "interface P { a: Int } type A implements P { a: Int x: Int } type B implements P { a: Int x: #{type} } type Query { p: P }"
+    end
+    allow = [{change: "FIELD_TYPE_CHANGED", coordinate: "B.x", reason: "agreed"}]
+    results = [[], allow].map { |entries| check(old, new, "{ p { ... on A { x } ... on B { x } } }", policy: {allow: entries}).exit_status }
+    assert_equal [1, 0], results
   end
 
   def test_an_operation_that_was_invalid_is_not_related_to_a_change

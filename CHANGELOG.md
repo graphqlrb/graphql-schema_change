@@ -8,5 +8,5 @@
 - Fail when no file matches `--documents`, instead of passing without a check of any operation.
 - Show the old and new value of a change, and the operations that use it, in the `compact`, `github` and `sarif` formats too.
 - Classify the removal of the default value of a required directive argument as `breaking`, like that of a field argument. It was `dangerous`, although operations that omit the argument become invalid.
-- Find the change that breaks an operation for errors inside fragments, conflicting fields, other fields of an input object, and several directives. An `allow` entry for that change did not let the operation pass.
+- Find the change that breaks an operation for errors inside fragments, conflicting fields (also after a safe change to a non-null type), other fields of an input object, and several directives. An `allow` entry for that change did not let the operation pass.
 - Name the coordinate of an unused or expired `allow` entry, and report each of them. Entries for the same kind of change appeared as one.

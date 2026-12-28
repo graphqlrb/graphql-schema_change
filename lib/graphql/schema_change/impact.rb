@@ -120,7 +120,9 @@ module GraphQL
 
       def score_cause(error, change, reference, confidence)
         rule = error.rule_id.delete_prefix("spec/")
-        return unless CAUSES.fetch(rule, []).include?(change.type) && change.impacts.include?(:request)
+        return unless CAUSES.fetch(rule, []).include?(change.type)
+        # A stronger non-null guarantee is safe, but can conflict with the type of another field.
+        return unless change.impacts.include?(:request) || rule == "overlapping-fields-can-be-merged"
 
         extension = error.data.fetch(:extensions, {})
         name = extension["fieldName"] || extension["argumentName"]
@@ -149,8 +151,7 @@ module GraphQL
         location = error.location
         return 5 if location && [location, *error.related.map { |other| other[:location] }].include?(reference.location)
         return 4 if same_path?(error, reference, change)
-        return 3 if change.type.start_with?("ROOT_OPERATION_TYPE_")
-        return 2 if confidence == "direct" && exact_schema_subject?(change, extension)
+        return 2 if change.type.start_with?("ROOT_OPERATION_TYPE_") || (confidence == "direct" && exact_schema_subject?(change, extension))
 
         1 if location && reference.location&.path == location.path && reference.location.line == location.line
       end
