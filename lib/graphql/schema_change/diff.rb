@@ -155,7 +155,7 @@ module GraphQL
         return if old_default.present? == new_default.present? && comparable(old_default) == comparable(new_default)
 
         options = {}
-        if old_default.present? && after.required? && prefix != "DIRECTIVE_ARGUMENT"
+        if old_default.present? && after.required?
           options = {classification: :breaking, impacts: [:request], reason_key: "input_default_removed"}
         end
         emit("#{prefix}_DEFAULT_VALUE_CHANGED", before: before, after: after,

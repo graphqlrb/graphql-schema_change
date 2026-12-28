@@ -78,6 +78,8 @@ class TestOperationImpact < Minitest::Test
       "query UsedBroken { a @d } query Other { a }"],
     ["DIRECTIVE_ARGUMENT_REMOVED @d(n:)", "directive @d(n: Int) on FIELD type Query { a: Int }", "directive @d on FIELD type Query { a: Int }",
       "query UsedBroken { a @d(n: 1) } query Other { a }"],
+    ["DIRECTIVE_ARGUMENT_DEFAULT_VALUE_CHANGED @d(n:)", "directive @d(n: Int! = 1) on FIELD type Query { a: Int }",
+      "directive @d(n: Int!) on FIELD type Query { a: Int }", "query UsedBroken { a @d } query Used { a @d(n: 1) } query Other { a }"],
     ["DEPRECATION_ADDED Query.a", "type Query { a: Int b: Int }", "type Query { a: Int @deprecated b: Int }", "query Used { a } query Other { b }"]
   ].freeze
 

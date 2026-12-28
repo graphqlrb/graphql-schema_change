@@ -52,7 +52,8 @@ class TestChangeCatalog < Minitest::Test
       "directive @d repeatable on %s" => ["directive @d on %s", "DIRECTIVE_REPEATABLE_REMOVED"],
       "directive @d(a: Int) on %s" => ["directive @d on %s", "DIRECTIVE_ARGUMENT_REMOVED"],
       "directive @d(a: Int b: Int) on %s" => ["directive @d(a: Int! b: Int) on %s", "DIRECTIVE_ARGUMENT_TYPE_CHANGED"],
-      "directive @d(b: Int) on %s" => ["directive @d(b: Int a: Int!) on %s", "DIRECTIVE_ARGUMENT_ADDED"]
+      "directive @d(b: Int) on %s" => ["directive @d(b: Int a: Int!) on %s", "DIRECTIVE_ARGUMENT_ADDED"],
+      "directive @d(a: Int! = 1) on %s" => ["directive @d(a: Int!) on %s", "DIRECTIVE_ARGUMENT_DEFAULT_VALUE_CHANGED"]
     }.each do |before, (after, type)|
       {"FIELD" => [:breaking, [:request]], "OBJECT" => [:safe, []]}.each do |location, expected|
         changes = compare("#{before.gsub("%s", location)} #{query}", "#{after.gsub("%s", location)} #{query}").changes
