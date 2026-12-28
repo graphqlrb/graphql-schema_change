@@ -250,6 +250,16 @@ class TestOperationImpact < Minitest::Test
     assert entry.fetch(:unattributed)
   end
 
+  def test_does_not_blame_other_changes_for_an_error_without_a_known_cause
+    types = "interface I { x: Int } type A { a: Int } type B { b: Int } type C implements I { x: Int }"
+    result = check("#{types} union N = A | B | C type Query { n(i: Int): N c: C }", "#{types} union N = B type Query { n: N c: C }",
+      "{ n(i: 1) { ... on A { a } ... on I { x } } }")
+    entry = result.broken_operations.fetch(0)
+    assert_equal ["ARGUMENT_REMOVED Query.n(i:)", "UNION_MEMBER_REMOVED N"],
+      entry.fetch(:caused_by).map { |cause| cause.values_at(:type, :coordinate).join(" ") }.sort
+    assert entry.fetch(:unattributed)
+  end
+
   def test_an_allowed_change_of_nullability_allows_the_conflict_it_causes
     old, new = %w[Int Int!].map do |type|
       "interface P { a: Int } type A implements P { a: Int x: Int } type B implements P { a: Int x: #{type} } type Query { p: P }"
