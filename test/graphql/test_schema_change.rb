@@ -157,6 +157,65 @@ class TestSchemaChange < Minitest::Test
     assert_equal 0, compare(old, new, today: "2026-07-01", policy: policy).exit_status
   end
 
+  def test_allows_deprecated_removals_without_a_date_only_when_none_is_asked_for
+    removal = ->(field, setting) do
+      compare("type Query { remove: Int #{field} keep: Int }", "type Query { keep: Int }", today: "2026-07-01",
+        policy: {allow_removal_of_deprecated: setting}).exit_status
+    end
+    assert_equal 0, removal.('@deprecated(reason: "Unused")', true)
+    assert_equal 1, removal.("", true)
+    assert_equal 1, removal.('@deprecated(reason: "Unused")', {min_days: 0})
+    assert_equal 1, removal.('@deprecated(reason: "2026-02-31")', {min_days: 0})
+    assert_equal 0, removal.('@deprecated(reason: "2026-07-01")', {min_days: 0})
+  end
+
+  def test_the_last_matching_override_decides_and_can_be_limited_to_impacts
+    old = "type Query { a: Int! b: Int }"
+    new = "type Query { a: Int b: String }"
+    overrides = [{change: "FIELD_TYPE_CHANGED", classification: "safe"},
+      {change: "FIELD_*", impacts: ["response"], classification: "dangerous"}]
+    changes = compare(old, new, policy: {overrides: overrides}).changes
+    assert_equal [["Query.a", :dangerous, :warn], ["Query.b", :safe, :pass]],
+      changes.map { |change| [change.coordinate, change.classification, change.policy.fetch(:result)] }
+    assert_equal 1, compare(old, new, policy: {overrides: overrides, fail_on: %w[breaking dangerous]}).exit_status
+  end
+
+  def test_an_unused_allowance_is_only_a_hint
+    allow = [{change: "FIELD_REMOVED", coordinate: "Query.gone", reason: "Retired"},
+      {change: "FIELD_REMOVED", coordinate: "Query.a", reason: "Retired"}]
+    result = compare("type Query { a: Int b: Int }", "type Query { b: Int }", policy: {allow: allow})
+    assert_equal 0, result.exit_status
+    assert_equal [["policy/unused-allow", :info]], result.diagnostics.map { |item| [item.rule_id, item.severity] }
+  end
+
+  def test_rejects_policies_that_would_allow_more_than_they_say
+    allowance = {change: "FIELD_REMOVED", coordinate: "Query.a", reason: "Retired"}
+    [
+      {allow: [allowance.merge(change: "FIELD_*")]},
+      {allow: [allowance.merge(change: "FIELD_REMOVD")]},
+      {allow: [allowance.merge(reason: " ")]},
+      {allow: [allowance.reject { |key, _| key == :reason }]},
+      {allow: [allowance.reject { |key, _| key == :coordinate }]},
+      {allow: [allowance.merge(expires: "soon")]},
+      {allow_removal_of_deprecated: {min_days: -1}},
+      {allow_removal_of_deprecated: {}},
+      {overrides: [{change: "FEILD_*", classification: "safe"}]},
+      {overrides: [{change: "FIELD_REMOVED", classification: "harmless"}]},
+      {overrides: [{change: "FIELD_REMOVED", impacts: ["requests"], classification: "safe"}]}
+    ].each do |policy|
+      assert_equal 2, compare("type Query { a: Int b: Int }", "type Query { b: Int }", policy: policy).exit_status, policy
+    end
+  end
+
+  def test_counts_operations_that_were_invalid_before
+    operations = "query Fixed { new } query Broken { missing } query Valid { a }"
+    documents = compare("type Query { a: Int }", "type Query { a: Int new: Int }", operations).documents
+    names = ->(key) { documents.fetch(key).map { |entry| entry.fetch(:operation) } }
+    assert_equal [3, 2, 1], documents.values_at(:count, :invalid_before, :still_valid)
+    assert_equal ["Broken", "Fixed"], names.(:invalid_before_operations).sort
+    assert_equal ["Fixed"], names.(:newly_valid)
+  end
+
   def test_ignores_untracked_directives_and_detects_tracked_applications
     old = 'directive @visibility(role: String) on FIELD_DEFINITION type Query { a: Int @visibility(role: "public") }'
     new = 'directive @visibility(role: String) on FIELD_DEFINITION type Query { a: Int @visibility(role: "private") }'

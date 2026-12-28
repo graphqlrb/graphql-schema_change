@@ -45,6 +45,53 @@ class TestChangeCatalog < Minitest::Test
     assert_equal [:request], change.impacts
   end
 
+  def test_a_directive_change_is_safe_when_operations_cannot_use_the_directive
+    query = "type Query { value: Int }"
+    {
+      "directive @d on %s" => ["", "DIRECTIVE_REMOVED"],
+      "directive @d repeatable on %s" => ["directive @d on %s", "DIRECTIVE_REPEATABLE_REMOVED"],
+      "directive @d(a: Int) on %s" => ["directive @d on %s", "DIRECTIVE_ARGUMENT_REMOVED"],
+      "directive @d(a: Int b: Int) on %s" => ["directive @d(a: Int! b: Int) on %s", "DIRECTIVE_ARGUMENT_TYPE_CHANGED"],
+      "directive @d(b: Int) on %s" => ["directive @d(b: Int a: Int!) on %s", "DIRECTIVE_ARGUMENT_ADDED"]
+    }.each do |before, (after, type)|
+      {"FIELD" => [:breaking, [:request]], "OBJECT" => [:safe, []]}.each do |location, expected|
+        changes = compare("#{before.gsub("%s", location)} #{query}", "#{after.gsub("%s", location)} #{query}").changes
+        assert_equal [[type, *expected]], changes.map { |change| [change.type, change.classification, change.impacts] }, location
+      end
+    end
+  end
+
+  def test_a_changed_scalar_specification_concerns_requests_only_where_the_scalar_is_an_input
+    schema = 'scalar S @specifiedBy(url: "https://example.com/%s") type Query { %s }'
+    {"a: S" => [:response], "a(s: S): Int" => %i[request response], "a(s: S): S" => %i[request response]}.each do |fields, impacts|
+      change = compare(format(schema, "a", fields), format(schema, "b", fields)).changes.fetch(0)
+      assert_equal [:dangerous, impacts], [change.classification, change.impacts], fields
+    end
+  end
+
+  def test_descriptions_of_every_kind_of_element_are_compared
+    schema = '"%1$s" directive @d("%1$s" a: Int) on FIELD "%1$s" enum E { "%1$s" A } "%1$s" input I { "%1$s" a: Int } ' \
+      '"%1$s" type Query { "%1$s" value("%1$s" i: I, e: E): Int }'
+    changes = compare(format(schema, "old"), format(schema, "new")).changes
+    assert_equal ["DESCRIPTION_CHANGED"], changes.map(&:type).uniq
+    assert_equal ["@d", "@d(a:)", "E", "E.A", "I", "I.a", "Query", "Query.value", "Query.value(i:)"], changes.map(&:coordinate).sort
+  end
+
+  def test_changes_point_to_the_place_in_each_schema
+    old = "type Query {\n  a: Int\n  b: Int\n}\ntype M { a: Int }"
+    new = "schema { query: Query mutation: M }\ntype M { a: Int }\ntype Query {\n\n  a: String\n}"
+    lines = compare(old, new).changes.to_h { |change| [change.type, [change.old_location&.line, change.new_location&.line]] }
+    assert_equal({"FIELD_REMOVED" => [3, nil], "FIELD_TYPE_CHANGED" => [2, 5], "ROOT_OPERATION_TYPE_ADDED" => [nil, 1]}, lines)
+  end
+
+  def test_repeated_applications_are_paired_by_their_arguments
+    schema = 'directive @marker(a: Int) repeatable on FIELD_DEFINITION type Query { value: Int %s }'
+    policy = {applied_directives: {track: ["marker"], classification: "breaking"}}
+    changes = compare(format(schema, "@marker(a: 1) @marker(a: 2)"), format(schema, "@marker(a: 2)"), policy: policy).changes
+    assert_equal [["APPLIED_DIRECTIVE_REMOVED", {"a" => "1"}, nil, :breaking]],
+      changes.map { |change| [change.type, change.old_value, change.new_value, change.classification] }
+  end
+
   def test_conservative_classifier_matches_optional_input_addition_categories
     old = "input Input { existing: Int } type Query { q(input: Input): Int }"
     new = "input Input { existing: Int offset: Int } type Query { q(input: Input, limit: Int = 10): Int }"
