@@ -53,9 +53,9 @@ module GraphQL
       def downgrade_unreachable? = @unreachable == "downgrade"
       def report_safe? = @report_safe
 
-      def evaluate(changes, broken, valid_operations:, complete_corpus:, hooks: [])
+      def evaluate(changes, broken, valid_operations:, complete_corpus:, unseen: ->(_) { false }, hooks: [])
         context = {today: today, valid_operations: valid_operations, broken_operations: broken,
-          complete_corpus: complete_corpus}.freeze
+          complete_corpus: complete_corpus, unseen: unseen}.freeze
         if closed_world_statement && valid_operations.zero?
           diagnostic("empty-closed-world", :warning,
             "The closed-world policy requires at least one valid known operation.")
@@ -104,7 +104,7 @@ module GraphQL
 
         if closed_world_statement && context.fetch(:complete_corpus) && context.fetch(:valid_operations).positive? &&
             context.fetch(:broken_operations).empty? &&
-            change.breaking? && change.related_operations.empty?
+            change.breaking? && change.related_operations.empty? && !context.fetch(:unseen).call(change)
           reason = Catalog.reason("closed_world_unreferenced")
           change.reclassify(:dangerous, reason: "#{change.reason} #{reason}")
           matched = "closed_world"

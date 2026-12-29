@@ -407,6 +407,19 @@ class TestSchemaChange < Minitest::Test
     assert_equal [:breaking, %w[policy/incomplete-closed-world]], outcome.("gql`query A { b ${A} }`")
   end
 
+  def test_the_relay_compiler_may_add_a_removed_field
+    old = "type Query { a: A node(id: ID!): A b: Int } type A { id: ID a: Int ids: Int }"
+    policy = {closed_world: {enabled: true, statement: "All queries are persisted."}}
+    outcome = lambda do |tag, removed|
+      result = compare(old, old.sub(removed, ""), {"a.js" => "#{tag}`query A { a { a } }`"}, policy: policy)
+      result.changes.to_h { |change| [change.coordinate, change.classification] }
+    end
+    assert_equal({"A.id" => :dangerous}, outcome.("gql", "id: ID "))
+    assert_equal({"A.id" => :breaking}, outcome.("graphql", "id: ID "))
+    assert_equal({"Query.node" => :breaking}, outcome.("graphql", "node(id: ID!): A"))
+    assert_equal({"A.ids" => :dangerous}, outcome.("graphql", "ids: Int"))
+  end
+
   def test_checks_the_other_templates_of_a_file_with_one_that_cannot_be_read
     result = compare("type Query { a: Int b: Int }", "type Query { b: Int }", {"a.js" => "\ngql`{ ${A}(x: 1) }`; gql`query B { a }`"})
     assert_equal [["B"], []], [result.broken_operations.map { |entry| entry[:operation] }, result.documents[:unverified]]

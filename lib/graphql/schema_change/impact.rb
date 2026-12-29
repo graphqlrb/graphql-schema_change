@@ -67,6 +67,9 @@ module GraphQL
           @set.diagnostics.none? { |item| UNREAD.include?(item.rule_id) }
       end
 
+      # Whether operations may use the changed element although no document shows it.
+      def unseen?(change) = @set.adds?(change.coordinate)
+
       private
 
       def revalidate

@@ -27,7 +27,7 @@ module GraphQL
         impact = Impact.new(documents, @old_schema, @new_schema)
         impact.compare(changes)
         failed = policy.evaluate(changes, impact.broken, valid_operations: impact.valid_before,
-          complete_corpus: impact.complete?, hooks: SchemaChange.policy_hooks)
+          complete_corpus: impact.complete?, unseen: impact.method(:unseen?), hooks: SchemaChange.policy_hooks)
         result(changes: changes, broken_operations: impact.broken.map { |entry| entry.reject { |key, _| key == :causes } },
           documents: impact.statistics, diagnostics: (diagnostics + impact.diagnostics + policy.diagnostics).uniq(&:sort_key),
           report_safe: policy.report_safe?, closed_world: policy.closed_world_statement,
