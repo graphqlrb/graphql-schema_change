@@ -17,3 +17,4 @@
 - Report only the error that a removed field causes, and not also that the variables of its arguments are unused.
 - List the broken operations first in Markdown reports, and name at most five operations for a change. In a large change, the table of changes left no room for the operations.
 - Show the file and line of each broken operation in text and Markdown reports.
+- Accept `documents.aliases`, the directories that aliases in `#import` comments stand for.

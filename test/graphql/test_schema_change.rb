@@ -228,6 +228,22 @@ class TestSchemaChange < Minitest::Test
     end
   end
 
+  def test_aliases_select_the_fragment_that_an_operation_imports
+    broken = %w[one two].map do |directory|
+      with_files("old.graphql" => "type Query { a: Int b: Int }", "new.graphql" => "type Query { a: Int }",
+        "q.gql" => "#import \"~/bits.gql\"\nquery Q { ...Bits }") do
+        {"one" => "a", "two" => "b"}.each do |name, field|
+          Dir.mkdir(name)
+          File.write("#{name}/bits.gql", "fragment Bits on Query { #{field} }")
+        end
+        documents = {include: ["**/*.gql"], aliases: {"~" => directory}}
+        Checker.check(config: {version: 1, old: "old.graphql", new: "new.graphql", documents: documents})
+          .broken_operations.map { |operation| operation.fetch(:operation) }
+      end
+    end
+    assert_equal [false, true], broken.map { |names| names.include?("Q") }
+  end
+
   def test_says_which_setting_is_invalid
     allowance = {change: "FIELD_REMOVED", coordinate: "Query.a", reason: "Retired"}
     {

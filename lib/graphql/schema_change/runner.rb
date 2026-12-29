@@ -75,7 +75,7 @@ module GraphQL
         else
           raise LintCore::ConfigError, "documents must be a path, list of paths, or mapping."
         end
-        if input.is_a?(Hash) && (unknown = options.keys - %w[include exclude fragment_resolution]).any?
+        if input.is_a?(Hash) && (unknown = options.keys - %w[include exclude fragment_resolution aliases]).any?
           raise LintCore::ConfigError, "Unknown setting documents.#{unknown.first}."
         end
 
@@ -87,7 +87,8 @@ module GraphQL
           end
         end
         source = LintCore::Documents::FileSource.new(include: include_paths, exclude: exclude_paths)
-        set = LintCore::Documents::DocumentSet.new(source, fragment_resolution: options.fetch("fragment_resolution", "global"))
+        set = LintCore::Documents::DocumentSet.new(source, fragment_resolution: options.fetch("fragment_resolution", "global"),
+          aliases: options.fetch("aliases", {}))
         if include_paths.any? && set.sources.empty? && set.diagnostics.empty?
           raise LintCore::InputError, "No GraphQL documents match #{include_paths.join(", ")}."
         end

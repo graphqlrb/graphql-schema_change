@@ -41,6 +41,10 @@ The files of `--documents` can also be JavaScript, TypeScript, Vue, or Svelte, a
 in `src/**/*.{ts,tsx}`. The tool reads the operations in templates that are marked
 with `gql`, `graphql`, or `/* GraphQL */`.
 
+If several files define a fragment of the same name, a comment such as
+`#import "~/user.fragment.graphql"` selects one. Set the directory of `~` in the
+configuration file, as in `documents: { aliases: { "~": app/javascript } }`.
+
 In CI, fetch the base revision before running a check with a `git:` source.
 
 The tool reports what the supplied operations use. Variable inputs are matched
