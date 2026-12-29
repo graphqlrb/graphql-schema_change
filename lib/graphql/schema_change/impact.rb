@@ -100,9 +100,7 @@ module GraphQL
       end
 
       def attribute(operation, definition, errors, candidates)
-        # A variable of a valid operation only becomes unused because validation stops at another error.
-        primary = errors.reject { |error| error.rule_id == "spec/no-unused-variables" }
-        attribution = (primary.empty? ? errors : primary).map do |error|
+        attribution = errors.map do |error|
           ranked = candidates.filter_map do |change, reference, confidence|
             score = score_cause(error, change, reference, confidence)
             [score, change] if score

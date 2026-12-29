@@ -583,7 +583,7 @@ class TestSchemaChange < Minitest::Test
     allow = %w[Query.drop Query.other].map { |name| {change: "FIELD_REMOVED", coordinate: name, reason: "Retired"} }
     result = compare(old, new, "query Q($n: Int) { drop(n: $n) keep }", policy: {allow: allow})
     entry = result.broken_operations.fetch(0)
-    assert_equal 2, entry.fetch(:errors).size
+    assert_equal %w[spec/fields-on-correct-type], entry.fetch(:errors).map { |error| error.fetch(:rule) }
     refute entry.fetch(:unattributed)
     assert_equal 0, result.exit_status
 
