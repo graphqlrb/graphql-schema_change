@@ -92,6 +92,7 @@ class TestChangeReports < Minitest::Test
 
       Broken known operations: 1
         Gone
+          operations.graphql:2:1
           Field 'gone' doesn't exist on type 'Query'
       Already invalid: Broken, Fixed
       Newly valid: Fixed
@@ -123,6 +124,7 @@ class TestChangeReports < Minitest::Test
 
       Broken known operations: 1
         Gone
+          operations.graphql:2:1
           Field 'gone' doesn't exist on type 'Query'
 
       Result: fail
@@ -152,7 +154,7 @@ class TestChangeReports < Minitest::Test
     old = "interface N { a: Int } type A implements N { a: Int v: Int } type B implements N { a: Int v: Int } type Query { n: N }"
     old = "#{old} type S { x: Int } type U { x: String }".gsub("v: Int", "v: S")
     result = compare(old, old.sub("v: S", "v: U"), "query Q { n { ... on A { v {\nx } } ... on B { v {\nx } } } }")
-    assert_match(/^  Q\n    A responsible change could not be identified for every error\.\n    Field 'x' /, result.render("text"))
+    assert_match(/^  Q\n    operations\.graphql:1:1\n    A responsible change could not be identified for every error\.\n    Field 'x' /, result.render("text"))
   end
 
   def test_text_report_without_changes_or_operations
@@ -198,7 +200,7 @@ class TestChangeReports < Minitest::Test
 
       ### Broken known operations
 
-      - **Gone** Field 'gone' doesn't exist on type 'Query'
+      - **Gone** (operations.graphql:2:1) Field 'gone' doesn't exist on type 'Query'
 
       ### Breaking changes
 
@@ -266,7 +268,7 @@ class TestChangeReports < Minitest::Test
       policy: {closed_world: {enabled: true, statement: "y" * 5000}})
     markdown = result.render("markdown")
     assert_includes markdown, "\nClosed world: #{"y" * 4096}…\n"
-    assert_includes markdown, "\n- **Q** #{"Field '#{name}".slice(0, 2048)}…\n"
+    assert_includes markdown, "\n- **Q** (query.graphql:1:1) #{"Field '#{name}".slice(0, 2048)}…\n"
     syntax_error = result.diagnostics.find { |item| item.rule_id == "core/syntax-error" }.message
     assert_operator syntax_error.bytesize, :>, 2048
     assert_equal syntax_error.slice(0, 2048), markdown[/^- \*\*core\/syntax-error\*\* (.*)…$/, 1].delete("\\")
@@ -328,7 +330,7 @@ class TestChangeReports < Minitest::Test
 
     fields = ("c".."i").map { |name| "#{name}: Int" }.join(" ")
     markdown = compare("type Query { b: Int #{fields} }", "type Query { b: Int }", "query Q { c d e f g h i }").render("markdown")
-    assert_match(/^- \*\*Q\*\* Field 'c' [^·]+( · Field '[d-g]' [^·]+){4} and 2 more$/, markdown)
+    assert_match(/^- \*\*Q\*\* \(operations\.graphql:1:1\) Field 'c' [^·]+( · Field '[d-g]' [^·]+){4} and 2 more$/, markdown)
   end
 
   def test_markdown_counts_the_operations_and_diagnostics_that_it_leaves_out

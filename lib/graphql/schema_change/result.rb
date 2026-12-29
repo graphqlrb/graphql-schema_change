@@ -94,7 +94,7 @@ module GraphQL
             lines << "  #{change.type} #{subject(change)}#{values(change)}"
             lines << "    #{change.reason}#{impact_label(change)}"
             if (location = change.new_location || change.old_location)
-              lines << "    #{[location.path, location.line, location.column].compact.join(':')}"
+              lines << "    #{place(location.to_h)}"
             end
             if change.policy[:result] == :allowed || change.policy[:matched] == "policy_hook"
               lines << "    #{[change.policy[:matched], change.policy[:reason]].compact.join(': ')}"
@@ -107,7 +107,7 @@ module GraphQL
         end
         lines << "" << "Broken known operations: #{broken_operations.size}"
         broken_operations.each do |operation|
-          lines << "  #{operation.fetch(:operation)}"
+          lines << "  #{operation.fetch(:operation)}" << "    #{place(operation.fetch(:location))}"
           lines << "    A responsible change could not be identified for every error." if operation[:unattributed]
           lines.concat(operation.fetch(:errors).map { |error| "    #{error.fetch(:message)}" })
         end
@@ -157,7 +157,7 @@ module GraphQL
         append.call("", "### Broken known operations", "") if broken_operations.any?
         broken_operations.each do |operation|
           hint = listed(operation[:errors].map { |error| markdown(locally_bounded(error[:message], 2_048)) }, " · ")
-          omissions[:entries] += 1 unless append.call("- **#{markdown(operation[:operation])}** #{hint}")
+          omissions[:entries] += 1 unless append.call("- **#{markdown(operation[:operation])}** (#{markdown(place(operation[:location]))}) #{hint}")
         end
         remaining += reserved
 
@@ -221,6 +221,8 @@ module GraphQL
 
         "Known operations: #{listed(names)}."
       end
+
+      def place(location) = location.values_at(:path, :line, :column).compact.join(":")
 
       def listed(items, separator = ", ")
         rest = items.size - LISTED_OPERATIONS
