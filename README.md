@@ -39,7 +39,8 @@ for schema sources and output formats.
 
 The files of `--documents` can also be JavaScript, TypeScript, Vue, or Svelte, as
 in `src/**/*.{ts,tsx}`. The tool reads the operations in templates that are marked
-with `gql`, `graphql`, or `/* GraphQL */`.
+with `gql`, `graphql`, or `/* GraphQL */`. It leaves out what Apollo Client does not
+send, such as the fields marked with `@client`.
 
 If several files define a fragment of the same name, a comment such as
 `#import "~/user.fragment.graphql"` selects one. Set the directory of `~` in the
