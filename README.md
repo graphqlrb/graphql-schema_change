@@ -71,7 +71,9 @@ The development tests compare supported changes against
 
 ## Development
 
-Run `bundle exec rake test docs:check build` at this repository's root. Run
+Run `bundle exec rake test docs:check build` at this repository's root, and
+`bundle exec rake random`, which changes random schemas and compares the result with
+what graphql-ruby says about random operations. Run
 `bundle exec rake docs:generate` after changing the change catalog. This gem has its
 own version and accepts Core 0.1.x. Before Core is published, GitHub CI can
 use a public Core checkout named by the `GRAPHQL_LINT_CORE_REPOSITORY`

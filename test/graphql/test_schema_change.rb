@@ -40,6 +40,12 @@ class TestSchemaChange < Minitest::Test
     assert_equal %i[dangerous breaking], changes.map(&:classification)
   end
 
+  def test_a_union_that_no_field_returns_can_be_named_in_a_fragment
+    old = "type Query { a: A } type A { b: Int } type B { b: Int } union U = A | B union V = B"
+    result = compare(old, "type Query { a: A } type A { b: Int } type B { b: Int }")
+    assert_equal({"U" => :breaking, "V" => :safe}, result.changes.to_h { |change| [change.coordinate, change.classification] })
+  end
+
   def test_unreachable_types_downgrade_without_an_operation_corpus
     old = "type Query { active: String } type Private { key: String }"
     new = "type Query { active: String }"

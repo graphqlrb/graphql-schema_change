@@ -10,6 +10,11 @@ end
 
 task default: :test
 
+desc "Compare the changes of random schemas with graphql-ruby (SEEDS=1..300)"
+task :random do
+  ruby "-W0", "-Ilib", "test/random/run.rb"
+end
+
 namespace :docs do
   desc "Generate the reference from gem metadata"
   task :generate do

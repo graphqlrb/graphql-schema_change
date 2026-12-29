@@ -80,9 +80,11 @@ class TestOperationImpact < Minitest::Test
     ["DIRECTIVE_ARGUMENT_ADDED @d(n:)", "directive @d on FIELD type Query { a: Int }", "directive @d(n: Int) on FIELD type Query { a: Int }",
       "query Other { a @d }"],
     ["DIRECTIVE_ARGUMENT_REMOVED @d(n:)", "directive @d(n: Int) on FIELD type Query { a: Int }", "directive @d on FIELD type Query { a: Int }",
-      "query UsedBroken { a @d(n: 1) } query Other { a }"],
+      "query UsedBroken { a @d(n: 1) } query Other { a @d }"],
     ["DIRECTIVE_ARGUMENT_DEFAULT_VALUE_CHANGED @d(n:)", "directive @d(n: Int! = 1) on FIELD type Query { a: Int }",
-      "directive @d(n: Int!) on FIELD type Query { a: Int }", "query UsedBroken { a @d } query Used { a @d(n: 1) } query Other { a }"],
+      "directive @d(n: Int!) on FIELD type Query { a: Int }", "query UsedBroken { a @d } query OtherValue { a @d(n: 1) } query Other { a }"],
+    ["DIRECTIVE_ARGUMENT_TYPE_CHANGED @d(n:)", "directive @d(n: Int m: Int) on FIELD type Query { a: Int }",
+      "directive @d(n: String m: Int) on FIELD type Query { a: Int }", "query UsedBroken { a @d(n: 1) } query Other { a @d(m: 1) }"],
     ["DEPRECATION_ADDED Query.a", "type Query { a: Int b: Int }", "type Query { a: Int @deprecated b: Int }", "query Used { a } query Other { b }"]
   ].freeze
 
@@ -116,6 +118,46 @@ class TestOperationImpact < Minitest::Test
       "interface N { id: ID } type A implements N { id: ID } interface B { id: ID } type C implements B { id: ID } type Query { n: N }",
       "{\n n {\n  ...X\n }\n}\nfragment X on B { id }", ["TYPE_KIND_CHANGED B"]],
 
+    ["union U = A | B type A implements N { a: Int } type B { b: Int } interface N { a: Int } type Query { u: U }",
+      "union U = B type A implements N { a: Int } type B { b: Int } interface N { a: Int } type Query { u: U }",
+      "{ u { ... on N { a } } }", ["UNION_MEMBER_REMOVED U"]],
+    ["interface M { a: Int } interface N { a: Int } type A implements M & N { a: Int } type B implements N { a: Int } type Query { m: M n: N }",
+      "interface M { a: Int } interface N { a: Int } type A implements M { a: Int } type B implements N { a: Int } type Query { m: M n: N }",
+      "{ m { ...X } }\nfragment X on N { a }", ["IMPLEMENTED_INTERFACE_REMOVED A"]],
+    ["interface M { a: Int } interface N { a: Int } type A implements M & N { a: Int } type B implements M { a: Int } type Query { m: M }",
+      "interface M { a: Int } interface N { a: Int } type B implements M { a: Int } type Query { m: M }",
+      "{ m { ... on N { a } } }", ["TYPE_REMOVED A"]],
+    ["interface N { a: Int } type A implements N { a: Int } type B implements N { a: Int } type C implements N { a: Int } type Query { n: N }",
+      "interface N { a: Int } type A { a: Int } type B { a: Int } type C implements N { a: Int } type Query { n: N }",
+      "{\n n {\n  ... on A {\n   a\n  }\n }\n}", ["IMPLEMENTED_INTERFACE_REMOVED A"]],
+    ["union U = A | B | C type A implements N { a: Int } type B implements N { a: Int } type C { c: Int } interface N { a: Int } type Query { u: U }",
+      "union U = B | C type A implements N { a: Int } type B { a: Int } type C { c: Int } interface N { a: Int } type Query { u: U }",
+      "{ u { ... on N { a } } }", ["IMPLEMENTED_INTERFACE_REMOVED B", "UNION_MEMBER_REMOVED U"]],
+
+    ["input I { l: [I!] a: Int } type Query { q(i: I): Int }", "input I { l: [I!] a: Int! } type Query { q(i: I): Int }",
+      "{ q(i: {a: 1, l: [{a: 2} {l: []}]}) }", ["INPUT_FIELD_TYPE_CHANGED I.a"]],
+    ["input I { l: [I!] a: Int b: Int } type Query { q(i: I): Int }", "input I { l: [I!] b: Int } type Query { q(i: I): Int }",
+      "{ q(i: {l: [{b: 2} {a: 1}]}) }", ["INPUT_FIELD_REMOVED I.a"]],
+    ["scalar D type Query { q(d: D): Int r: Int }", "enum D { X } type Query { q(d: D): Int r: Int }", '{ r q(d: "x") }', ["TYPE_KIND_CHANGED D"]],
+    ["scalar D directive @d(d: D) on FIELD type Query { r: Int }", "enum D { X } directive @d(d: D) on FIELD type Query { r: Int }",
+      '{ r @d(d: "x") }', ["TYPE_KIND_CHANGED D"]],
+    ["type Query { t: T } type T { a(n: Int): Int } type V { a(m: Int!): Int }", "type Query { t: V } type T { a(n: Int): Int } type V { a(m: Int!): Int }",
+      "{ t { a(n: 1) } }", ["FIELD_TYPE_CHANGED Query.t"]],
+    ["type Query { t: T } type T { a(n: Int): Int } type V { a(n: Color): Int } enum Color { RED }",
+      "type Query { t: V } type T { a(n: Int): Int } type V { a(n: Color): Int } enum Color { RED }",
+      "query Q($n: Int) { t { a(n: 1) b: a(n: $n) } }", ["FIELD_TYPE_CHANGED Query.t"]],
+    ["type Query { t: T } type T { a: Int } type V { a(n: Int!): String }", "type Query { t: V } type T { a: String } type V { a(n: Int!): String }",
+      "{ t { a } }", ["FIELD_TYPE_CHANGED Query.t"]],
+    ["type Query { t: T } type T { a: Int }", "type Query { t: T! } type T { a(n: Int!): Int }", "{ t { a } }", ["ARGUMENT_ADDED T.a(n:)"]],
+    ["type Query { a: Int }", "type Query { a(n: Int!): String }", "{ a }", ["ARGUMENT_ADDED Query.a(n:)"]],
+    ["directive @d on FIELD | INLINE_FRAGMENT type Query { a: Int }", "directive @d(n: Int!) on FIELD type Query { a: Int }", "{ a @d }",
+      ["DIRECTIVE_ARGUMENT_ADDED @d(n:)"]],
+    ["union U = A type A { a: Int } type Query { u: U a: A }", "scalar U type A { a: Int } type Query { u: [U!] a: A }",
+      "{ u { __typename } }", ["TYPE_KIND_CHANGED U"]],
+    ["type Query { a(n: Int): Int }", "type Query { a(n: Boolean): String }", "{ a(n: 1) }", ["ARGUMENT_TYPE_CHANGED Query.a(n:)"]],
+    ["directive @d on FIELD type Query { a: Int }", "directive @d(n: Int!) on FIELD type Query { a: String }", "{ a @d }",
+      ["DIRECTIVE_ARGUMENT_ADDED @d(n:)"]],
+
     ["directive @d(n: Int m: Int k: Int) on FIELD type Query { a: Int b: Int }", "directive @d(k: Int) on FIELD type Query { a: Int b: String }",
       "{ a @d(n: 1) b }", ["DIRECTIVE_ARGUMENT_REMOVED @d(n:)"]],
     ["directive @d(n: Int) on FIELD directive @e(n: Int) on FIELD type Query { a: Int b: Int }",
@@ -126,6 +168,10 @@ class TestOperationImpact < Minitest::Test
     ["input I { x: Int y: Int } input J { x: Int y: Int } type Query { a(i: I j: J): Int }",
       "input I @oneOf { x: Int y: Int } input J @oneOf { x: Int y: Int } type Query { a(i: I j: J): Int }",
       "{ a(i: {x: null}, j: {x: 1}) }", ["INPUT_OBJECT_ONE_OF_ADDED I"]],
+    ["input I { x: Int y: Int } type Query { a(i: I): Int }", "input I @oneOf { x: Int y: Int } type Query { a(i: I): Int }",
+      "{\n a(i: {\n  x: null\n })\n}", ["INPUT_OBJECT_ONE_OF_ADDED I"]],
+    ["directive @d(n: ID) on INLINE_FRAGMENT type Query { a: Int }", "directive @d(n: [ID]) on INLINE_FRAGMENT type Query { a: Int }",
+      "query Q($n: ID) {\n ... on Query\n @d(\n  n: $n\n ) {\n  a\n }\n}", ["DIRECTIVE_ARGUMENT_TYPE_CHANGED @d(n:)"]],
     ["input I { x: Int y: Int } type Query { a(i: I): Int }", "input I { x: Int } type Query { a(i: I): Int }",
       "query Q($i: I = {y: 1}) { a(i: $i) }", ["INPUT_FIELD_REMOVED I.y"]],
 
@@ -246,18 +292,16 @@ class TestOperationImpact < Minitest::Test
       type A implements N { a: Int x: Int } type B { a: Int } type C implements M { a: Int } type Query { n: N m: M }",
       "{ n { ... on I { x } } ...F }", fragments: "fragment F on Query { m { a } }")
     entry = result.broken_operations.fetch(0)
-    assert_empty entry.fetch(:caused_by)
-    assert entry.fetch(:unattributed)
+    assert_equal ["A"], entry.fetch(:caused_by).map { |cause| cause.fetch(:coordinate) }
   end
 
-  def test_does_not_blame_other_changes_for_an_error_without_a_known_cause
+  def test_blames_each_change_that_takes_the_last_common_object_away
     types = "interface I { x: Int } type A { a: Int } type B { b: Int } type C implements I { x: Int }"
     result = check("#{types} union N = A | B | C type Query { n(i: Int): N c: C }", "#{types} union N = B type Query { n: N c: C }",
       "{ n(i: 1) { ... on A { a } ... on I { x } } }")
     entry = result.broken_operations.fetch(0)
-    assert_equal ["ARGUMENT_REMOVED Query.n(i:)", "UNION_MEMBER_REMOVED N"],
+    assert_equal ["ARGUMENT_REMOVED Query.n(i:)", "UNION_MEMBER_REMOVED N", "UNION_MEMBER_REMOVED N"],
       entry.fetch(:caused_by).map { |cause| cause.values_at(:type, :coordinate).join(" ") }.sort
-    assert entry.fetch(:unattributed)
   end
 
   def test_an_allowed_change_of_nullability_allows_the_conflict_it_causes

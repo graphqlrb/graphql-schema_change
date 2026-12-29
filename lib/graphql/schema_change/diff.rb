@@ -248,8 +248,7 @@ module GraphQL
         old_location: before&.location, new_location: after&.location,
         type_name: type_name_for((before || after)&.coordinate), **attributes)
         position = (before || old_location ? @old : @new).find(type_name)&.position if type_name
-        if type_name && @settings.downgrade_unreachable? &&
-            !@old.find(type_name)&.reachable? && !@new.find(type_name)&.reachable?
+        if type_name && @settings.downgrade_unreachable? && [@old, @new].none? { |index| usable?(index, type_name) }
           attributes = attributes.merge(classification: :safe, impacts: [])
           reason_key = "unreachable"
         end
@@ -257,6 +256,12 @@ module GraphQL
         @changes << Change.new(type: type, coordinate: coordinate, reason: Catalog.reason(reason_key),
           position: position, old_location: old_location, new_location: new_location,
           deprecation: (before.deprecation if before.respond_to?(:deprecation)), **attributes)
+      end
+
+      # A fragment can name a union that no field returns, inside a type that is one of its members.
+      def usable?(index, name)
+        type = index.types[name]
+        type && (type.reachable? || type.possible_types.any? { |member| index.types[member]&.reachable? })
       end
 
       def type_name_for(coordinate)
