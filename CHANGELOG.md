@@ -18,3 +18,6 @@
 - List the broken operations first in Markdown reports, and name at most five operations for a change. In a large change, the table of changes left no room for the operations.
 - Show the file and line of each broken operation in text and Markdown reports.
 - Accept `documents.aliases`, the directories that aliases in `#import` comments stand for.
+- Do not lower a breaking change to `dangerous` under `closed_world` when a `${...}` in a JavaScript template can select the element.
+- Check the other operations of a JavaScript file that has a template which cannot be read.
+- Show the file and line of each warning in text and Markdown reports.

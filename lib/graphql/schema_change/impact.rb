@@ -24,6 +24,8 @@ module GraphQL
       ANY_NAME = %w[FIELD_TYPE_CHANGED ENUM_VALUE_REMOVED INPUT_OBJECT_ONE_OF_ADDED DIRECTIVE_LOCATION_REMOVED].freeze
       INPUT_TYPE_CHANGES = %w[ARGUMENT_TYPE_CHANGED INPUT_FIELD_TYPE_CHANGED DIRECTIVE_ARGUMENT_TYPE_CHANGED].freeze
 
+      UNREAD = %w[core/syntax-error core/limited-input].freeze
+
       attr_reader :statistics, :broken, :diagnostics, :valid_before
 
       def initialize(set, old_schema, new_schema)
@@ -60,7 +62,9 @@ module GraphQL
       end
 
       def complete?
-        @statistics.fetch(:unverified).empty? && @set.diagnostics.none? { |item| item.rule_id == "core/syntax-error" }
+        # An expression in a JavaScript template can select fields that are not visible here.
+        @statistics.fetch(:unverified).empty? && @set.units.none?(&:dynamic) &&
+          @set.diagnostics.none? { |item| UNREAD.include?(item.rule_id) }
       end
 
       private
@@ -74,7 +78,7 @@ module GraphQL
           next unless unit.operation
 
           name = unit.operation.display_name
-          shared = @set.diagnostics_for(unit)
+          shared = @set.diagnostics_for(unit).reject { |item| item.rule_id == "core/limited-input" } # about another template
           before = old_validator.validate_unit(unit) + shared
           after = new_validator.validate_unit(unit) + shared
           warnings = (before + after).reject { |diagnostic| diagnostic.severity == :error }

@@ -394,6 +394,26 @@ class TestSchemaChange < Minitest::Test
     assert_includes result.diagnostics.map(&:rule_id), "policy/incomplete-closed-world"
   end
 
+  def test_an_expression_in_a_template_may_select_a_removed_field
+    old = "type Query { a: Int b: Int }"
+    new = "type Query { b: Int }"
+    policy = {closed_world: {enabled: true, statement: "All queries are persisted."}}
+    outcome = lambda do |template|
+      result = compare(old, new, {"b.graphql" => "query B { b }", "a.js" => "\n#{template}"}, policy: policy)
+      [result.changes.fetch(0).classification, result.diagnostics.map(&:rule_id).sort]
+    end
+    assert_equal [:dangerous, []], outcome.("gql`query A { b }`")
+    assert_equal [:breaking, %w[core/limited-input policy/incomplete-closed-world]], outcome.("gql`query A { ${A}(x: 1) }`")
+    assert_equal [:breaking, %w[policy/incomplete-closed-world]], outcome.("gql`query A { b ${A} }`")
+  end
+
+  def test_checks_the_other_templates_of_a_file_with_one_that_cannot_be_read
+    result = compare("type Query { a: Int b: Int }", "type Query { b: Int }", {"a.js" => "\ngql`{ ${A}(x: 1) }`; gql`query B { a }`"})
+    assert_equal [["B"], []], [result.broken_operations.map { |entry| entry[:operation] }, result.documents[:unverified]]
+    assert_match(%r{a definition\.\n    \S*/a\.js:2:5\n}, result.render("text"))
+    assert_match(%r{^- \*\*core/limited-input\*\* \(\S*/a\.js:2:5\) This template}, result.render("markdown"))
+  end
+
   def test_locates_a_change_of_a_root_type
     explicit = "schema { query: Q mutation: M }\ntype Q { a: Int }\ntype M { a: Int }\ntype N { a: Int }"
     implicit = "type Query { a: Int }\ntype Mutation { a: Int }"

@@ -271,7 +271,7 @@ class TestChangeReports < Minitest::Test
     assert_includes markdown, "\n- **Q** (query.graphql:1:1) #{"Field '#{name}".slice(0, 2048)}…\n"
     syntax_error = result.diagnostics.find { |item| item.rule_id == "core/syntax-error" }.message
     assert_operator syntax_error.bytesize, :>, 2048
-    assert_equal syntax_error.slice(0, 2048), markdown[/^- \*\*core\/syntax-error\*\* (.*)…$/, 1].delete("\\")
+    assert_equal syntax_error.slice(0, 2048), markdown[/^- \*\*core\/syntax-error\*\* \(syntax\.graphql:1:15\) (.*)…$/, 1].delete("\\")
   end
 
   def test_markdown_is_complete_up_to_a_size_that_leaves_room_for_a_note

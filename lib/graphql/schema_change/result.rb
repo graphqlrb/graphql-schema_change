@@ -116,7 +116,10 @@ module GraphQL
           lines.concat(operation_status("Newly valid", documents[:newly_valid]))
           lines.concat(operation_status("Unverified", documents[:unverified]))
         end
-        display_diagnostics.each { |diagnostic| lines << "#{diagnostic.severity} [#{diagnostic.rule_id}] #{diagnostic.message}" }
+        display_diagnostics.each do |diagnostic|
+          lines << "#{diagnostic.severity} [#{diagnostic.rule_id}] #{diagnostic.message}"
+          lines << "    #{place(diagnostic.location.to_h)}" if diagnostic.location
+        end
         lines << "" << "Result: #{exit_status.zero? ? 'pass' : 'fail'}"
         lines.join("\n") + "\n"
       end
@@ -152,7 +155,8 @@ module GraphQL
         remaining -= reserved
         display_diagnostics.each do |diagnostic|
           detail = markdown(locally_bounded(diagnostic.message, 2_048))
-          omissions[:entries] += 1 unless append.call("- **#{markdown(diagnostic.rule_id)}** #{detail}")
+          location = " (#{markdown(place(diagnostic.location.to_h))})" if diagnostic.location
+          omissions[:entries] += 1 unless append.call("- **#{markdown(diagnostic.rule_id)}**#{location} #{detail}")
         end
         append.call("", "### Broken known operations", "") if broken_operations.any?
         broken_operations.each do |operation|

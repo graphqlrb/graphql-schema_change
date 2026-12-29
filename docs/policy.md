@@ -51,7 +51,7 @@ policy:
 | `applied_directives.track` | `[]` | Names of the directives whose applications in the schema are compared. |
 | `applied_directives.classification` | `safe` | The classification of a change to one of these applications. |
 | `overrides` | `[]` | Give a kind of change another classification, or `ignore` it. The last entry that matches applies. |
-| `closed_world` | off | State that `documents` holds every operation that clients send. A breaking change is then `dangerous` if no operation uses the element, provided that all the documents are valid and none breaks. `statement` is required and appears in the report. |
+| `closed_world` | off | State that `documents` holds every operation that clients send. A breaking change is then `dangerous` if no operation uses the element, provided that all the documents are valid and none breaks. It stays `breaking` if a `${...}` in a JavaScript template can hold a part of an operation. `statement` is required and appears in the report. |
 
 An entry of `overrides` needs `change`, an ID from the [change catalog](changes.md) that can contain `*`, and `classification`. It can also have a `coordinate` and `impacts`, which has to list all the impacts of the change.
 
