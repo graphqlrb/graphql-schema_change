@@ -21,3 +21,4 @@
 - Do not lower a breaking change to `dangerous` under `closed_world` when a `${...}` in a JavaScript template can select the element.
 - Check the other operations of a JavaScript file that has a template which cannot be read.
 - Show the file and line of each warning in text and Markdown reports.
+- Check operations that spread a fragment with several equal definitions, such as those of a `.graphql` file and of the code generated from it. They were reported as unclear.
