@@ -13,3 +13,4 @@
 - Describe every option of `policy` in docs/policy.md.
 - Find the operations that a change breaks in JavaScript, TypeScript, Vue, and Svelte files, such as ``gql`query { id }` ``. They had to be exported to `.graphql` files first.
 - Describe each kind of change in SARIF reports and link its reference, which GitHub code scanning shows.
+- Report the line of the changed element instead of the first line of its description.

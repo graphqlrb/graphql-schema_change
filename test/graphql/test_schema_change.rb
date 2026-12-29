@@ -548,6 +548,12 @@ class TestSchemaChange < Minitest::Test
     assert_match(/^::error .*UsesDrop/, always.render("github"))
   end
 
+  def test_points_at_the_changed_element_below_its_description
+    old = "type Query {\n  \"\"\"\n  Long\n  \"\"\"\n  a: Int!\n}"
+    change = compare(old, old.sub("!", "")).changes.fetch(0)
+    assert_equal [5, 5], [change.old_location.line, change.new_location.line]
+  end
+
   def test_sarif_describes_the_kinds_of_change
     sarif = JSON.parse(compare("type Query { a: Int b: Int }", "type Query { b: Int }", "query Q { a }").render("sarif"))
     url = "https://github.com/graphqlrb/graphql-schema_change/blob/main/docs/changes.md"
