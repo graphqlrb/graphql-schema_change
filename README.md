@@ -32,7 +32,10 @@ puts result.exit_status
 Run `graphql-schema-change init` to create `.graphql-schema-change.yml`. The
 default policy fails on breaking changes or newly invalid operations. Use
 `policy.allow` with a reason to approve individual changes, and
-`--format github` to surface findings as GitHub Actions annotations.
+`--format github` to surface findings as GitHub Actions annotations. The
+[policy reference](docs/policy.md) describes every option. See the
+[shared configuration](https://github.com/graphqlrb/graphql-lint_core/blob/main/docs/configuration.md)
+for schema sources and output formats.
 
 The files of `--documents` can also be JavaScript, TypeScript, Vue, or Svelte, as
 in `src/**/*.{ts,tsx}`. The tool reads the operations in templates that are marked
@@ -50,9 +53,9 @@ The checker uses input reachability and output guarantees to classify changes.
 A field that becomes nullable can break the response contract while known
 operations continue to validate. See the [change catalog](docs/changes.md) for
 the IDs you can use in `policy.allow` and `policy.overrides`.
-The `conservative` profile matches GraphQL.js for optional argument and input
-field additions, input-only enum value additions, output-only enum value
-removals, and removal of schema-only directives.
+To classify changes as GraphQL.js does, set `policy.classification_profile` to
+`conservative` and `policy.unreachable` to `keep`. Both then find the same breaking
+and dangerous changes between versions of the public schemas of GitHub and Saleor.
 
 The development tests compare supported changes against
 `graphql-schema_comparator` 1.2.1. This checker also detects changes to

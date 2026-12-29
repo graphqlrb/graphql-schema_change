@@ -10,4 +10,5 @@
 - Classify the removal of the default value of a required directive argument as `breaking`, like that of a field argument. It was `dangerous`, although operations that omit the argument become invalid.
 - Find the change that breaks an operation for errors inside fragments, conflicting fields (also after a safe change to a non-null type), other fields of an input object, and several directives. An `allow` entry for that change did not let the operation pass.
 - Name the coordinate of an unused or expired `allow` entry, and report each of them. Entries for the same kind of change appeared as one.
+- Describe every option of `policy` in docs/policy.md.
 - Find the operations that a change breaks in JavaScript, TypeScript, Vue, and Svelte files, such as ``gql`query { id }` ``. They had to be exported to `.graphql` files first.

@@ -22,6 +22,16 @@ class TestChangeCatalog < Minitest::Test
     assert_equal Checker::Catalog::ENTRIES.keys.sort, covered.uniq.sort
   end
 
+  def test_the_policy_reference_has_a_valid_example_with_every_option
+    reference = File.read(File.expand_path("../../docs/policy.md", __dir__))
+    options = Psych.safe_load(reference[/```yaml\n(.*?)```/m, 1], permitted_classes: [Date]).fetch("policy")
+    assert_equal Checker::Policy::DEFAULTS.keys.sort, options.keys.sort
+    assert_empty compare(QUERY, QUERY, policy: options.except("allow", "closed_world")).diagnostics
+    Checker::Policy.new(options, today: "2030-01-01")
+    described = reference.scan(/^\| `([a-z_.]+)`/).flatten.map { |name| name.split(".").first }.uniq
+    assert_equal Checker::Policy::DEFAULTS.keys.sort, described.sort
+  end
+
   def test_nullable_required_and_optional_input_classifications
     old = "input Input { a: Int b: Int! = 1 } type Query { value(criteria: Input, count: Int! = 1): Int }"
     new = "input Input { a: Int! b: Int } type Query { value(criteria: Input, count: Int!): Int! }"
