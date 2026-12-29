@@ -23,3 +23,4 @@
 - Show the file and line of each warning in text and Markdown reports.
 - Check operations that spread a fragment with several equal definitions, such as those of a `.graphql` file and of the code generated from it. They were reported as unclear.
 - Validate an operation as Apollo Client sends it, without the parts marked with `@client` and without `@connection`, `@nonreactive` and `@unmask`. Such operations counted as already invalid, so that a change which breaks them was not found.
+- Validate the operations in ``graphql`...` `` templates as Relay sends them, with the arguments that `@arguments` passes and without its directives. They counted as already invalid.
