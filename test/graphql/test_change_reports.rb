@@ -194,6 +194,11 @@ class TestChangeReports < Minitest::Test
       | Safe changes | 2 |
       | Broken known operations | 1 |
 
+      - **policy/unused-allow** The allowance for FIELD\_REMOVED at Query.never did not match a change.
+
+      ### Broken known operations
+
+      - **Gone** Field 'gone' doesn't exist on type 'Query'
 
       ### Breaking changes
 
@@ -209,8 +214,6 @@ class TestChangeReports < Minitest::Test
       |---|---|---|---|---|
       | ENUM\_VALUE\_ADDED | Kind.B |  | Clients handling every possible response value may need to handle the new enum value. (impact: response) | No known operation references this change. Other clients were not evaluated. |
       | FIELD\_REMOVED | Query.agreed | Int → ∅ | The client agreed. (impact: request) | No known operation references this change. Other clients were not evaluated. |
-      - **Gone** Field 'gone' doesn't exist on type 'Query'
-      - **policy/unused-allow** The allowance for FIELD\_REMOVED at Query.never did not match a change.
 
       <details><summary>Safe changes</summary>
 
@@ -292,6 +295,40 @@ class TestChangeReports < Minitest::Test
       report.include?("<details>")
     end
     assert_equal [true, false], tables
+  end
+
+  def test_markdown_shares_its_room_between_broken_operations_and_changes
+    fields = Array.new(900) { |number| "field#{number}: Int" }
+    documents = Array.new(900) { |number| ["query#{number}.graphql", "query Q#{number} { field#{number} }"] }.to_h
+    markdown = compare("type Query { b: Int #{fields.join(" ")} }", "type Query { b: Int }", documents).render("markdown")
+    operations, changes = markdown.scan(/^- \*\*Q/).size, markdown.scan(/^\| FIELD/).size
+    assert_operator markdown.index("### Broken known operations"), :<, markdown.index("### Breaking changes")
+    assert_includes markdown, "\n\n#{900 - changes} changes and #{900 - operations} diagnostics or operations omitted.\n"
+    halves = markdown.split("### Breaking changes").map(&:bytesize)
+    assert_in_delta 30_000, halves.first, 500
+    assert_in_delta 30_000, halves.last, 500
+  end
+
+  def test_markdown_keeps_every_change_when_only_the_operations_or_diagnostics_are_many
+    old, new = "type Query { a: Int b: Int c: Int d(e: Int): Int }", "type Query { b: Int c: Int! d(e: Int f: Int): Int g: Int }"
+    documents = Array.new(1500) { |number| ["query#{number}.graphql", "query Q#{number} { a }"] }.to_h
+    markdown = compare(old, new, documents).render("markdown")
+    assert_includes markdown, "\n\n0 changes and #{1500 - markdown.scan(/^- \*\*Q/).size} diagnostics or operations omitted.\n"
+    assert_operator markdown.bytesize, :>, 59_000
+
+    documents = Array.new(40) { |number| ["query#{number}.graphql", "query Q { b } #{"f" * 2100}"] }.to_h
+    markdown = compare(old, new, documents).render("markdown")
+    assert_includes markdown, "\n\n0 changes and #{40 - markdown.scan(/^- \*\*core/).size} diagnostics or operations omitted.\n"
+  end
+
+  def test_markdown_names_a_few_operations_and_errors
+    documents = Array.new(7) { |number| ["query#{number}.graphql", "query Q#{number} { a }"] }.to_h
+    markdown = compare("type Query { a: Int b: Int }", "type Query { b: Int }", documents).render("markdown")
+    assert_includes markdown, " | Q0, Q1, Q2, Q3, Q4 and 2 more |\n"
+
+    fields = ("c".."i").map { |name| "#{name}: Int" }.join(" ")
+    markdown = compare("type Query { b: Int #{fields} }", "type Query { b: Int }", "query Q { c d e f g h i }").render("markdown")
+    assert_match(/^- \*\*Q\*\* Field 'c' [^·]+( · Field '[d-g]' [^·]+){4} and 2 more$/, markdown)
   end
 
   def test_markdown_counts_the_operations_and_diagnostics_that_it_leaves_out

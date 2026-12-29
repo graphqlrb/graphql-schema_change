@@ -15,3 +15,4 @@
 - Describe each kind of change in SARIF reports and link its reference, which GitHub code scanning shows.
 - Report the line of the changed element instead of the first line of its description.
 - Report only the error that a removed field causes, and not also that the variables of its arguments are unused.
+- List the broken operations first in Markdown reports, and name at most five operations for a change. In a large change, the table of changes left no room for the operations.

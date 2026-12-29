@@ -147,17 +147,21 @@ module GraphQL
           true
         end
 
+        # The changes keep half of the room, or less when they need less.
+        reserved = [remaining / 2, display_changes.sum { |change| markdown_row(change).bytesize + 1 } + 500].min
+        remaining -= reserved
+        display_diagnostics.each do |diagnostic|
+          detail = markdown(locally_bounded(diagnostic.message, 2_048))
+          omissions[:entries] += 1 unless append.call("- **#{markdown(diagnostic.rule_id)}** #{detail}")
+        end
+        append.call("", "### Broken known operations", "") if broken_operations.any?
+        broken_operations.each do |operation|
+          hint = listed(operation[:errors].map { |error| markdown(locally_bounded(error[:message], 2_048)) }, " · ")
+          omissions[:entries] += 1 unless append.call("- **#{markdown(operation[:operation])}** #{hint}")
+        end
+        remaining += reserved
+
         Policy::CLASSIFICATIONS.each do |classification|
-          if classification == :safe
-            broken_operations.each do |operation|
-              hint = operation[:errors].map { |error| markdown(locally_bounded(error[:message], 2_048)) }.join(" · ")
-              omissions[:entries] += 1 unless append.call("- **#{markdown(operation[:operation])}** #{hint}")
-            end
-            display_diagnostics.each do |diagnostic|
-              detail = markdown(locally_bounded(diagnostic.message, 2_048))
-              omissions[:entries] += 1 unless append.call("- **#{markdown(diagnostic.rule_id)}** #{detail}")
-            end
-          end
           items = grouped.fetch(classification, [])
           next if items.empty?
 
@@ -188,7 +192,7 @@ module GraphQL
         names = operation_names(change)
         names << no_references if names.empty? && change.classification != :safe
         reason = [change.reason, impact_label(change).strip, change.policy[:reason]].compact.join(" ")
-        "| #{markdown(change.type)} | #{markdown(subject(change))} | #{markdown(values(change).strip)} | #{markdown(reason)} | #{markdown(names.join(', '))} |"
+        "| #{markdown(change.type)} | #{markdown(subject(change))} | #{markdown(values(change).strip)} | #{markdown(reason)} | #{markdown(listed(names))} |"
       end
 
       def diagnostic_result
@@ -215,8 +219,12 @@ module GraphQL
         names = operation_names(change)
         return "No known operation references this change." if names.empty?
 
-        rest = names.size - LISTED_OPERATIONS
-        "Known operations: #{names.first(LISTED_OPERATIONS).join(', ')}#{" and #{rest} more" if rest.positive?}."
+        "Known operations: #{listed(names)}."
+      end
+
+      def listed(items, separator = ", ")
+        rest = items.size - LISTED_OPERATIONS
+        "#{items.first(LISTED_OPERATIONS).join(separator)}#{" and #{rest} more" if rest.positive?}"
       end
 
       def broken_operation_diagnostics
