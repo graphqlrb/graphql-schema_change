@@ -548,6 +548,15 @@ class TestSchemaChange < Minitest::Test
     assert_match(/^::error .*UsesDrop/, always.render("github"))
   end
 
+  def test_sarif_describes_the_kinds_of_change
+    sarif = JSON.parse(compare("type Query { a: Int b: Int }", "type Query { b: Int }", "query Q { a }").render("sarif"))
+    url = "https://github.com/graphqlrb/graphql-schema_change/blob/main/docs/changes.md"
+    assert_equal [
+      {"id" => "change/BROKEN_OPERATION", "shortDescription" => {"text" => "A known operation is no longer valid."}, "helpUri" => url},
+      {"id" => "change/FIELD_REMOVED", "shortDescription" => {"text" => "Operations selecting this field can become invalid."}, "helpUri" => url}
+    ], sarif.dig("runs", 0, "tool", "driver", "rules")
+  end
+
   def test_every_format_shows_the_values_and_the_operations_of_a_change
     old = "type Query { used: Int! unused: Int! }"
     new = "type Query { used: Int unused: Int }"

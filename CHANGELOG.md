@@ -12,3 +12,4 @@
 - Name the coordinate of an unused or expired `allow` entry, and report each of them. Entries for the same kind of change appeared as one.
 - Describe every option of `policy` in docs/policy.md.
 - Find the operations that a change breaks in JavaScript, TypeScript, Vue, and Svelte files, such as ``gql`query { id }` ``. They had to be exported to `.graphql` files first.
+- Describe each kind of change in SARIF reports and link its reference, which GitHub code scanning shows.

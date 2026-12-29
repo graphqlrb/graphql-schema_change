@@ -9,6 +9,13 @@ module GraphQL
       LISTED_OPERATIONS = 5
       HEADINGS = {breaking: "Breaking changes", dangerous: "Dangerous changes", safe: "Safe changes"}.freeze
 
+      Rule = Data.define(:description, :docs_url)
+      RULES = Catalog::ENTRIES.keys.to_h { |id| ["change/#{id}", Catalog.reason(id)] }
+        .merge("change/BROKEN_OPERATION" => "A known operation is no longer valid.")
+        .transform_values { |text| Rule.new(text, "https://github.com/graphqlrb/graphql-schema_change/blob/main/docs/changes.md") }
+        .freeze
+      private_constant :Rule, :RULES
+
       attr_reader :changes, :broken_operations, :documents, :diagnostics, :exit_status,
         :closed_world, :config, :internal_error
 
@@ -45,7 +52,7 @@ module GraphQL
         when "json" then JSON.pretty_generate(to_h) + "\n"
         when "text" then render_text
         when "markdown" then render_markdown
-        else LintCore::Formatter.render(format, diagnostic_result, quiet: config["quiet"])
+        else LintCore::Formatter.render(format, diagnostic_result, quiet: config["quiet"], docs: RULES)
         end
       end
 
